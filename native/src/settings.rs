@@ -494,6 +494,10 @@ fn full_page(app: &Arc<App>) -> PageData {
         None => p.button("update-check", "Updates", "Neue Versionen kommen von GitHub und werden vor der Installation geprüft", "Jetzt suchen"),
     }
     p.toggle("autoUpdateCheck", "Automatisch nach Updates suchen", "Beim Start und alle paar Stunden; installiert wird erst, wenn du es bestätigst", s.auto_update_check);
+    if app.account.admin.load(Ordering::Relaxed) {
+        p.toggle("testChannel", "Testversionen erhalten (Admin)", "Neue Testversionen kommen zusätzlich als Update; ausgeschaltet gibt es wieder die stabile Version", s.test_channel);
+        p.button("version-pick", "Version auswählen (Admin)", "Eine bestimmte Version installieren, auch eine ältere", "Auswählen");
+    }
     p.button("changelog", "Versionsverlauf", "Was sich in jeder Wavely-Version geändert hat", "Anzeigen");
     p.info("Verwendete Projekte", "Slint, Symphonia, cpal, wry, RustyPipe (GPL-3.0), yt-dlp (Unlicense), LRCLIB (Liedtexte), lofty, discord-rich-presence");
     if app.account.admin.load(Ordering::Relaxed) {
@@ -531,6 +535,10 @@ impl App {
         }
         if action == "update-check" {
             self.check_update(true);
+            return true;
+        }
+        if action == "version-pick" {
+            self.open_version_menu();
             return true;
         }
         if action == "update-install" {
@@ -628,6 +636,7 @@ impl App {
                 ("miniMinimizesMain", None) => s.mini_minimizes_main = !s.mini_minimizes_main,
                 ("startMinimized", None) => s.start_minimized = !s.start_minimized,
                 ("autoUpdateCheck", None) => s.auto_update_check = !s.auto_update_check,
+                ("testChannel", None) => s.test_channel = !s.test_channel,
                 ("preservePitch", None) => s.preserve_pitch = !s.preserve_pitch,
                 ("playbackRate", Some(v)) => s.playback_rate = v.parse().unwrap_or(1.0),
                 ("outputDevice", Some(v)) => s.output_device = v,
@@ -653,6 +662,11 @@ impl App {
         self.apply_sound();
         if key == "globalShortcuts" {
             self.apply_global_shortcuts();
+        }
+        // Kanal gewechselt: gleich nachsehen, was es dort gibt
+        if key == "testChannel" {
+            *self.update.lock().unwrap() = None;
+            self.check_update(false);
         }
         self.send_presence();
         self.apply_appearance();

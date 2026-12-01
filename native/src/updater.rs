@@ -10,6 +10,12 @@ use serde::Deserialize;
 use crate::App;
 
 const MANIFEST: &str = "https://github.com/ZyroMysty/Wavely/releases/latest/download/latest.json";
+/// Test-Kanal (nur Admins mit „Testversionen erhalten“): bekommt jede Version, auch Testversionen
+const TEST_MANIFEST: &str = "https://raw.githubusercontent.com/ZyroMysty/Wavely/main/updates/latest-test.json";
+/// Alle Releases (für „Version auswählen“)
+const RELEASES: &str = "https://api.github.com/repos/ZyroMysty/Wavely/releases?per_page=50";
+/// Älteste Version der nativen App – davor kam die Tauri-Wavely, die nicht mehr angeboten wird
+const FIRST_NATIVE: &str = "0.17.0-native.1";
 /// Öffentlicher Schlüssel (derselbe wie bei der alten Tauri-Wavely)
 const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUxQUQyQzQyMDk2QkQzRTYKUldUbTAyc0pRaXl0NGZSTGo5YWpKbnJCMTBZNFc3UFhaSFRqdkJsNS9Xd2hhNVFCdGVZRjRSUzkK";
 
@@ -50,6 +56,102 @@ fn newer(remote: &str, current: &str) -> bool {
     }
 }
 
+/// Als Update anbieten? Wer eine Testversion hat und keine Testversionen mehr will, bekommt die
+/// stabile Version, auch wenn deren Nummer kleiner ist (wie in der alten Wavely).
+fn offer(remote: &str, current: &str, test: bool) -> bool {
+    let downgrade = !test && current.contains('-') && remote != current;
+    newer(remote, current) || downgrade
+}
+
+async fn fetch_latest(url: &str) -> Result<Manifest, String> {
+    let response = reqwest::get(url).await.map_err(|_| "Keine Verbindung".to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("Update-Server antwortete mit {}", response.status()));
+    }
+    response.json::<LatestJson>().await.map_err(|e| e.to_string())?.into_manifest()
+}
+
+/// Eintrag der GitHub-Release-Liste
+#[derive(Deserialize)]
+struct GhRelease {
+    tag_name: String,
+    prerelease: bool,
+    body: Option<String>,
+    assets: Vec<GhAsset>,
+}
+
+#[derive(Deserialize)]
+struct GhAsset {
+    name: String,
+    browser_download_url: String,
+}
+
+/// Version, die ein Admin gezielt installieren kann
+#[derive(Clone)]
+pub struct Choice {
+    pub version: String,
+    pub test: bool,
+    notes: Option<String>,
+    installer: String,
+    /// .sig-Datei am Release, sonst latest.json am Release (enthält die Signatur)
+    signature_url: String,
+    signature_in_json: bool,
+}
+
+fn http() -> reqwest::Client {
+    reqwest::Client::builder().user_agent("Wavely").build().unwrap_or_default()
+}
+
+/// Native Versionen mit Installer und Signatur, neueste zuerst
+async fn list_versions() -> Result<Vec<Choice>, String> {
+    let response = http().get(RELEASES).send().await.map_err(|_| "Keine Verbindung".to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("GitHub antwortete mit {}", response.status()));
+    }
+    let releases: Vec<GhRelease> = response.json().await.map_err(|e| e.to_string())?;
+    let first = semver::Version::parse(FIRST_NATIVE).map_err(|e| e.to_string())?;
+    let mut list: Vec<(semver::Version, Choice)> = releases
+        .into_iter()
+        .filter_map(|r| {
+            let version = r.tag_name.trim_start_matches('v').to_string();
+            let parsed = semver::Version::parse(&version).ok().filter(|v| *v >= first)?;
+            let installer = r.assets.iter().find(|a| a.name.ends_with("_x64-setup.exe"))?;
+            let sig = r.assets.iter().find(|a| a.name == format!("{}.sig", installer.name));
+            let json = r.assets.iter().find(|a| a.name == "latest.json");
+            let (signature_url, signature_in_json) = match (sig, json) {
+                (Some(sig), _) => (sig.browser_download_url.clone(), false),
+                (None, Some(json)) => (json.browser_download_url.clone(), true),
+                _ => return None,
+            };
+            Some((
+                parsed,
+                Choice {
+                    version,
+                    test: r.prerelease,
+                    notes: r.body,
+                    installer: installer.browser_download_url.clone(),
+                    signature_url,
+                    signature_in_json,
+                },
+            ))
+        })
+        .collect();
+    list.sort_by(|a, b| b.0.cmp(&a.0));
+    Ok(list.into_iter().map(|(_, c)| c).collect())
+}
+
+impl Choice {
+    async fn manifest(&self) -> Result<Manifest, String> {
+        let signature = if self.signature_in_json {
+            fetch_latest(&self.signature_url).await?.signature
+        } else {
+            let response = http().get(&self.signature_url).send().await.map_err(|e| e.to_string())?;
+            response.text().await.map_err(|e| e.to_string())?.trim().to_string()
+        };
+        Ok(Manifest { version: self.version.clone(), notes: self.notes.clone(), url: self.installer.clone(), signature })
+    }
+}
+
 fn verify(data: &[u8], signature_b64: &str) -> Result<(), String> {
     let key_text = String::from_utf8(STANDARD.decode(PUBKEY).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let key_line = key_text.lines().nth(1).ok_or("Schlüssel ungültig")?;
@@ -64,16 +166,18 @@ impl App {
     pub fn check_update(self: &Arc<Self>, manual: bool) {
         let app = self.clone();
         self.rt.spawn(async move {
-            let result: Result<Manifest, String> = async {
-                let response = reqwest::get(MANIFEST).await.map_err(|_| "Keine Verbindung".to_string())?;
-                if !response.status().is_success() {
-                    return Err(format!("Update-Server antwortete mit {}", response.status()));
-                }
-                response.json::<LatestJson>().await.map_err(|e| e.to_string())?.into_manifest()
-            }
-            .await;
+            let test = app.test_channel();
+            let current = env!("CARGO_PKG_VERSION");
+            let stable = fetch_latest(MANIFEST).await;
+            // Test-Kanal: Fehler zählen nicht, dann gilt der stabile
+            let testing = if test { fetch_latest(TEST_MANIFEST).await.ok() } else { None };
+            let result = match (stable, testing) {
+                (Ok(s), Some(t)) => Ok(if newer(&t.version, &s.version) { t } else { s }),
+                (Err(_), Some(t)) => Ok(t),
+                (s, None) => s,
+            };
             match result {
-                Ok(m) if newer(&m.version, env!("CARGO_PKG_VERSION")) => {
+                Ok(m) if offer(&m.version, current, test) => {
                     // Hinweis-Fenster nur einmal pro Version (oder wenn selbst gesucht)
                     let known = app.update.lock().unwrap().replace(m.clone()).is_some_and(|old| old.version == m.version);
                     if manual || !known {
@@ -100,7 +204,76 @@ impl App {
     /// Gefundenes Update laden, prüfen und still installieren (Wavely startet danach neu)
     pub fn install_update(self: &Arc<Self>) {
         let Some(manifest) = self.update.lock().unwrap().clone() else { return };
-        self.toast(&format!("Update {} wird geladen…", manifest.version), false);
+        self.install_manifest(manifest);
+    }
+
+    /// Admins: „Testversionen erhalten“ ist an
+    pub fn test_channel(&self) -> bool {
+        self.account.admin.load(std::sync::atomic::Ordering::Relaxed) && self.settings.lock().unwrap().test_channel
+    }
+
+    /// Admins: Liste der Versionen als Menü zeigen
+    pub fn open_version_menu(self: &Arc<Self>) {
+        if !self.account.admin.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let app = self.clone();
+        self.rt.spawn(async move {
+            match list_versions().await {
+                Ok(list) if !list.is_empty() => {
+                    let current = env!("CARGO_PKG_VERSION");
+                    let entries: Vec<(String, String, &'static str)> = list
+                        .iter()
+                        .map(|c| {
+                            let mut label = format!("Wavely {}", c.version);
+                            if c.test {
+                                label.push_str(" (Testversion)");
+                            }
+                            if c.version == current {
+                                label.push_str(" – installiert");
+                            }
+                            let icon = if c.version == current { crate::icon::CHECK } else { crate::icon::DOWNLOAD };
+                            (format!("version:{}", c.version), label, icon)
+                        })
+                        .collect();
+                    *app.versions.lock().unwrap() = list;
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let (x, y) = app
+                            .ui
+                            .upgrade()
+                            .map(|ui| {
+                                use slint::ComponentHandle;
+                                let size = ui.window().size().to_logical(ui.window().scale_factor());
+                                ((size.width - 380.0).max(0.0), 120.0)
+                            })
+                            .unwrap_or((400.0, 120.0));
+                        app.simple_menu(entries, x, y);
+                    });
+                }
+                Ok(_) => app.toast("Keine Versionen gefunden", true),
+                Err(e) => app.toast(&format!("Versionen konnten nicht geladen werden: {e}"), true),
+            }
+        });
+    }
+
+    /// Admins: gewählte Version installieren (auch ältere; Signatur wird geprüft)
+    pub fn install_version(self: &Arc<Self>, version: &str) {
+        let Some(choice) = self.versions.lock().unwrap().iter().find(|c| c.version == version).cloned() else { return };
+        if version == env!("CARGO_PKG_VERSION") {
+            self.toast(&format!("Wavely {version} ist schon installiert"), false);
+            return;
+        }
+        let app = self.clone();
+        self.rt.spawn(async move {
+            match choice.manifest().await {
+                Ok(manifest) => app.install_manifest(manifest),
+                Err(e) => app.toast(&format!("Version {} nicht verfügbar: {e}", choice.version), true),
+            }
+        });
+    }
+
+    fn install_manifest(self: &Arc<Self>, manifest: Manifest) {
+        self.toast(&format!("Wavely {} wird geladen…", manifest.version), false);
         let app = self.clone();
         self.rt.spawn(async move {
             let result: Result<std::path::PathBuf, String> = async {
@@ -131,6 +304,20 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    /// Echte Release-Liste von GitHub (Netz nötig): cargo test -- --ignored versions_from_github
+    #[test]
+    #[ignore]
+    fn versions_from_github() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let list = rt.block_on(super::list_versions()).unwrap();
+        for c in &list {
+            println!("{} test={} json={}", c.version, c.test, c.signature_in_json);
+        }
+        let first = list.first().expect("mindestens eine Version");
+        let m = rt.block_on(first.manifest()).unwrap();
+        assert!(!m.signature.is_empty());
+    }
+
     /// latest.json im Format der GitHub-Releases (wie die alte Tauri-Wavely sie liest)
     #[test]
     fn reads_latest_json() {

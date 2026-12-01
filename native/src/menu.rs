@@ -243,6 +243,11 @@ impl App {
             self.sleep_action(arg);
             return;
         }
+        if let Some(version) = id.strip_prefix("version:") {
+            self.close_menu();
+            self.install_version(version);
+            return;
+        }
         if let Some(device) = id.strip_prefix("device:") {
             self.close_menu();
             self.setting_action(&format!("outputDevice={device}"));
@@ -464,7 +469,7 @@ impl App {
 
     /// Likes und Kontoname von YouTube Music laden
     /// Kleines Menü anzeigen (Einträge: Kennung, Text, Symbol)
-    fn simple_menu(self: &Arc<Self>, entries: Vec<(String, String, &'static str)>, x: f32, y: f32) {
+    pub fn simple_menu(self: &Arc<Self>, entries: Vec<(String, String, &'static str)>, x: f32, y: f32) {
         let items: Vec<crate::MenuItem> = entries
             .into_iter()
             .map(|(id, label, icon)| crate::MenuItem { id: id.into(), label: label.into(), icon: icon.into(), separator: false, chevron: false })

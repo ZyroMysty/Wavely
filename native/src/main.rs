@@ -107,6 +107,8 @@ pub struct App {
     pub page_cache: Mutex<std::collections::HashMap<String, (pages::PageData, String)>>,
     /// Gefundenes Update
     pub update: Mutex<Option<updater::Manifest>>,
+    /// Admins: Versionen für „Version auswählen“
+    pub versions: Mutex<Vec<updater::Choice>>,
     /// Zusammen hören
     pub room: Mutex<Option<together::Room>>,
     pub room_generation: AtomicU64,
@@ -1026,6 +1028,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         more_menu_at: Default::default(),
         page_cache: Default::default(),
         update: Mutex::new(None),
+        versions: Mutex::new(Vec::new()),
         room: Mutex::new(None),
         room_generation: AtomicU64::new(0),
         autoplay_blocked: AtomicBool::new(false),

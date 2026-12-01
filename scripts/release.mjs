@@ -71,7 +71,7 @@ if (existing.ok) {
   release = await existing.json();
   console.log(`Tausche den Installer von ${tag} aus…`);
   await github(`/releases/${release.id}`, { method: "PATCH", body: JSON.stringify({ body: notes }) });
-  for (const asset of release.assets.filter((a) => a.name === name)) {
+  for (const asset of release.assets.filter((a) => a.name === name || a.name === `${name}.sig`)) {
     await github(`/releases/assets/${asset.id}`, { method: "DELETE" });
   }
 } else {
@@ -91,7 +91,9 @@ if (existing.ok) {
 
 const upload = (file) => release.upload_url.replace(/\{.*\}$/, `?name=${encodeURIComponent(file)}`);
 await github(upload(name), { method: "POST", body: readFileSync(installer), headers: { "Content-Type": "application/octet-stream" } });
-console.log(`  hochgeladen: ${name}`);
+// Signatur daneben: damit können Admins in Wavely jede Version gezielt installieren („Version auswählen“)
+await github(upload(`${name}.sig`), { method: "POST", body: signature, headers: { "Content-Type": "text/plain" } });
+console.log(`  hochgeladen: ${name} (+ .sig)`);
 
 const url = `https://github.com/${REPO}/releases/download/${tag}/${name}`;
 const latest = { version, notes, pub_date: new Date().toISOString(), platforms: { "windows-x86_64": { signature, url } } };
