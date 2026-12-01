@@ -20,11 +20,11 @@ fn main() {
     #[cfg(windows)]
     {
         // Ohne diese Zeile bliebe nach einem Logo-Wechsel das alte Symbol in der exe
-        println!("cargo:rerun-if-changed=../src-tauri/icons/icon.ico");
+        println!("cargo:rerun-if-changed=assets/icons/icon.ico");
         let mut res = winresource::WindowsResource::new();
-        res.set_icon("../src-tauri/icons/icon.ico");
-        res.set("FileDescription", "Wavely Native");
-        res.set("ProductName", "Wavely Native");
+        res.set_icon("assets/icons/icon.ico");
+        res.set("FileDescription", "Wavely");
+        res.set("ProductName", "Wavely");
         let _ = res.compile();
     }
 }

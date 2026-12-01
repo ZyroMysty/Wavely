@@ -1,12 +1,12 @@
 // Lädt yt-dlp.exe aus den offiziellen GitHub-Releases und prüft die SHA-256-Prüfsumme.
-// Wird von Tauri als „externalBin“ neben die App gelegt.
+// Liegt dann in native/bin und kommt beim Bauen mit in den Installer.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const target = join(root, "src-tauri", "binaries", "yt-dlp-x86_64-pc-windows-msvc.exe");
+const target = join(root, "native", "bin", "yt-dlp.exe");
 const base = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
 
 if (existsSync(target) && !process.argv.includes("--force")) {

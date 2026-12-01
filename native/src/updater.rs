@@ -1,5 +1,5 @@
-//! Updates von Wavely Native: `updates/latest-native.json` im Branch „native“ verweist auf
-//! einen GitHub-Release mit dem Installer. Der Installer ist mit dem Wavely-Schlüssel signiert
+//! Updates: `latest.json` am neuesten GitHub-Release (dieselbe Datei, die auch die alte
+//! Tauri-Wavely abfragt) verweist auf den Installer. Der Installer ist mit dem Wavely-Schlüssel signiert
 //! (gleiches Verfahren wie Tauri: minisign); ohne gültige Signatur wird nichts installiert.
 
 use std::sync::Arc;
@@ -9,17 +9,38 @@ use serde::Deserialize;
 
 use crate::App;
 
-const MANIFEST: &str = "https://raw.githubusercontent.com/ZyroMysty/Wavely/native/updates/latest-native.json";
-/// Öffentlicher Schlüssel (wie in src-tauri/tauri.conf.json)
+const MANIFEST: &str = "https://github.com/ZyroMysty/Wavely/releases/latest/download/latest.json";
+/// Öffentlicher Schlüssel (derselbe wie bei der alten Tauri-Wavely)
 const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUxQUQyQzQyMDk2QkQzRTYKUldUbTAyc0pRaXl0NGZSTGo5YWpKbnJCMTBZNFc3UFhaSFRqdkJsNS9Xd2hhNVFCdGVZRjRSUzkK";
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone)]
 pub struct Manifest {
     pub version: String,
     pub notes: Option<String>,
     pub url: String,
     /// Inhalt der .sig-Datei (Base64)
     pub signature: String,
+}
+
+/// latest.json im Tauri-Format: { version, notes, platforms: { "windows-x86_64": { url, signature } } }
+#[derive(Deserialize)]
+struct LatestJson {
+    version: String,
+    notes: Option<String>,
+    platforms: std::collections::HashMap<String, Platform>,
+}
+
+#[derive(Deserialize)]
+struct Platform {
+    url: String,
+    signature: String,
+}
+
+impl LatestJson {
+    fn into_manifest(mut self) -> Result<Manifest, String> {
+        let platform = self.platforms.remove("windows-x86_64").ok_or("Kein Update für Windows")?;
+        Ok(Manifest { version: self.version, notes: self.notes, url: platform.url, signature: platform.signature })
+    }
 }
 
 fn newer(remote: &str, current: &str) -> bool {
@@ -48,7 +69,7 @@ impl App {
                 if !response.status().is_success() {
                     return Err(format!("Update-Server antwortete mit {}", response.status()));
                 }
-                response.json::<Manifest>().await.map_err(|e| e.to_string())
+                response.json::<LatestJson>().await.map_err(|e| e.to_string())?.into_manifest()
             }
             .await;
             match result {
@@ -85,7 +106,7 @@ impl App {
             let result: Result<std::path::PathBuf, String> = async {
                 let bytes = reqwest::get(&manifest.url).await.map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string())?;
                 verify(&bytes, &manifest.signature)?;
-                let path = std::env::temp_dir().join(format!("wavely-native-{}-setup.exe", manifest.version));
+                let path = std::env::temp_dir().join(format!("wavely-{}-setup.exe", manifest.version));
                 std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
                 Ok(path)
             }
@@ -110,11 +131,19 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    /// latest.json im Format der GitHub-Releases (wie die alte Tauri-Wavely sie liest)
+    #[test]
+    fn reads_latest_json() {
+        let json = r#"{"version":"1.0.1","notes":"- Neu","pub_date":"2026-12-01T00:00:00Z","platforms":{"windows-x86_64":{"signature":"c2ln","url":"https://example.com/setup.exe"}}}"#;
+        let m = serde_json::from_str::<super::LatestJson>(json).unwrap().into_manifest().unwrap();
+        assert_eq!((m.version.as_str(), m.url.as_str(), m.signature.as_str()), ("1.0.1", "https://example.com/setup.exe", "c2ln"));
+    }
+
     /// Prüft den zuletzt gebauten Installer (falls vorhanden) gegen seine Signatur
     #[test]
     fn signature_of_built_installer() {
         let dist = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("dist");
-        let setup = dist.join(format!("Wavely-Native_{}_x64-setup.exe", env!("CARGO_PKG_VERSION")));
+        let setup = dist.join(format!("Wavely_{}_x64-setup.exe", env!("CARGO_PKG_VERSION")));
         let (Ok(data), Ok(sig)) = (std::fs::read(&setup), std::fs::read_to_string(setup.with_extension("exe.sig"))) else { return };
         super::verify(&data, &sig).expect("Signatur gültig");
         let mut broken = data.clone();

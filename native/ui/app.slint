@@ -225,7 +225,7 @@ component Logo inherits Image {
     in property <length> size: 30px;
     width: size;
     height: size;
-    source: @image-url("../../src-tauri/icons/64x64.png");
+    source: @image-url("../assets/icons/64x64.png");
     image-rendering: smooth;
 }
 
@@ -923,7 +923,7 @@ component PlayerBar inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "Wavely";
-    icon: @image-url("../../src-tauri/icons/128x128.png");
+    icon: @image-url("../assets/icons/128x128.png");
     preferred-width: 1280px;
     preferred-height: 800px;
     min-width: 800px;

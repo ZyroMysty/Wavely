@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="app-icon.svg" width="96" alt="Wavely-Logo" />
+  <img src="native/assets/logo.svg" width="96" alt="Wavely-Logo" />
 </p>
 
 <h1 align="center">Wavely</h1>
@@ -17,7 +17,7 @@
 - **Lokale Musik:** Ordner hinzufügen; MP3, FLAC, M4A, OGG, OPUS und WAV werden mit Titel, Künstler, Album und Cover eingelesen.
 - **YouTube Music:** Anmeldung mit Google, Playlists, Alben, Lieblingssongs, Suche und Künstlerseiten. Songs liken, Playlists erstellen und Songs hinzufügen. Gehörte Songs landen auf Wunsch im YouTube-Verlauf.
 - **Spotify:** Anmeldung, Lieblingssongs, Playlists, Alben, Suche, Künstler und Verlauf.
-  - **Premium:** echte Spotify-Wiedergabe direkt in Wavely (Web Playback SDK) und Wechsel auf andere Geräte (Spotify Connect).
+  - **Premium:** echte Spotify-Wiedergabe direkt in Wavely und Wechsel auf andere Geräte (Spotify Connect).
   - **Free:** Wiedergabe über den passenden Song auf YouTube Music.
 - **SoundCloud:** Anmeldung, Likes, Playlists, Alben, gefolgte Künstler, Suche und Künstlerseiten. 30-Sekunden-Ausschnitte (Go+) laufen über YouTube Music in voller Länge.
 
@@ -53,19 +53,20 @@ Spotify verlangt seit 2026, dass der Inhaber einer Entwickler-App selbst Premium
 
 ## Selbst bauen
 
-Voraussetzungen: [Rust](https://rustup.rs), [Node.js](https://nodejs.org) und die Visual Studio Build Tools mit „Desktopentwicklung mit C++“.
+Voraussetzungen: [Rust](https://rustup.rs), [Node.js](https://nodejs.org) (nur für die Build-Skripte) und die Visual Studio Build Tools mit „Desktopentwicklung mit C++“. Für den Installer außerdem NSIS unter `%LOCALAPPDATA%\tauri\NSIS`.
 
 ```bash
 npm install
 ```
 
-`npm install` lädt auch yt-dlp (mit Prüfsummen-Kontrolle) nach `src-tauri/binaries`.
+`npm install` lädt auch yt-dlp (mit Prüfsummen-Kontrolle) nach `native/bin`.
 
 ```bash
-npm run dev
+cd native
+cargo run
 ```
 
-Installer bauen (landet in `src-tauri/target/release/bundle/nsis/`):
+Installer bauen (landet in `native/dist/`):
 
 ```bash
 npm run build
@@ -75,24 +76,24 @@ Liegt der Update-Schlüssel unter `~/.tauri/wavely.key`, wird der Installer für
 
 ## Aufbau
 
-Gebaut mit [Tauri 2](https://tauri.app) (Rust) und [Svelte 5](https://svelte.dev).
+Native Windows-App in Rust, Oberfläche mit [Slint](https://slint.dev) (ohne Browser-Technik). Die frühere Tauri-Version liegt im Tag `tauri-final`.
 
 | Pfad | Zweck |
 | --- | --- |
-| `src/components/` | Oberfläche: Ansichten, Player-Leiste, Mini-Player, Einstellungen |
-| `src/lib/player.svelte.js` | Wiedergabe, Warteschlange, Autoplay, Verlauf, Discord-Updates |
-| `src/lib/spotifyPlayer.svelte.js` | Spotify-Premium-Wiedergabe und Geräteauswahl |
-| `src/lib/bridge.svelte.js` | Verbindung zu Taskleiste, Medientasten und Mini-Player |
-| `src/app.css` | Design-Tokens (Farben, Abstände) |
-| `src-tauri/src/ytm.rs` | YouTube Music: Anmeldung, Bibliothek, Suche, Stream-Proxy, Verlaufsmeldung |
-| `src-tauri/src/spotify.rs` | Spotify: Anmeldung (PKCE), Web API, Zuordnung zu YouTube Music |
-| `src-tauri/src/soundcloud.rs` | SoundCloud: Anmeldung, Bibliothek, Suche, Streams |
-| `src-tauri/src/library.rs` | Lokale Ordner durchsuchen, Tags und Cover lesen |
-| `src-tauri/src/offline.rs`, `ytdlp.rs` | Downloads und yt-dlp (mit täglichem Selbst-Update) |
-| `src-tauri/src/presence.rs` | Discord Rich Presence |
-| `src-tauri/src/media.rs`, `taskbar.rs` | Windows-Medientasten und Taskleisten-Buttons |
-| `src-tauri/src/artwork.rs`, `lyrics.rs` | Cover-Zwischenspeicher und Liedtexte |
-| `src-tauri/vendor/rustypipe` | Gepatchte Kopie von RustyPipe (siehe `vendor/README.md`) |
+| `native/ui/` | Oberfläche (Slint): Ansichten, Wiedergabeleiste, Einstellungen, Dialoge |
+| `native/src/main.rs`, `player.rs` | Start, Wiedergabe, Warteschlange, Autoplay |
+| `native/src/audio/` | Eigener Audio-Player: Streams, Dekodieren, Lautstärke-Ausgleich, Tempo |
+| `native/src/services/ytm.rs` | YouTube Music: Bibliothek, Suche, Künstler, Verlauf |
+| `native/src/services/spotify.rs`, `spotify_engine.rs` | Spotify: Anmeldung (PKCE), Web API, Premium-Wiedergabe |
+| `native/src/services/soundcloud.rs` | SoundCloud: Bibliothek, Suche, Streams |
+| `native/src/services/library.rs`, `local.rs` | Lokale Ordner, Tags und Cover |
+| `native/src/offline.rs`, `services/ytdlp.rs` | Downloads und yt-dlp (mit Selbst-Update) |
+| `native/src/services/presence.rs`, `lastfm.rs`, `lyrics.rs` | Discord Rich Presence, Last.fm, Liedtexte |
+| `native/src/account.rs`, `together.rs` | Wavely-Konto (Abgleich) und Zusammen hören |
+| `native/src/win/` | Windows: Medientasten, Taskleisten-Buttons, Mini-Player, Anmeldefenster |
+| `native/src/updater.rs` | Signierte Updates über GitHub |
+| `native/vendor/rustypipe` | Gepatchte Kopie von RustyPipe (siehe `native/vendor/README.md`) |
+| `native/installer/wavely.nsi` | Installer (ersetzt auch die frühere Tauri-Wavely) |
 
 ## Lizenz-Hinweis
 

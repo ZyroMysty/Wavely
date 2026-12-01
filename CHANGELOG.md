@@ -3,9 +3,11 @@
 Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen wird daraus der Abschnitt der neuen Version; dessen Text zeigt Wavely im Update-Hinweis an.
 
 ## Unveröffentlicht
-- YouTube-Songs spielen wieder mit der Audioqualität „Premium“: klappt die Premium-Abfrage nicht, nimmt Wavely automatisch „Hoch“ (aus 0.15.1)
 
-## 1.0.1 – 2026-11-10
+## 1.0.1 – 2026-12-01
+- Wavely Native heißt jetzt einfach Wavely und ist die einzige Wavely: Startmenü, Apps-Liste und Task-Manager zeigen „Wavely“. Eine noch installierte alte Wavely wird beim Installieren ersetzt (Einstellungen, Anmeldungen und Playlists werden übernommen)
+- Die Wiedergabeleiste zeigt nach einem Songwechsel sofort den neuen Song, nicht mehr manchmal noch Titel, Cover oder Herz des vorigen
+- YouTube-Songs spielen wieder mit der Audioqualität „Premium“: klappt die Premium-Abfrage nicht, nimmt Wavely automatisch „Hoch“
 - Gefundene Updates erscheinen als Hinweis-Fenster mit den Neuerungen und „Jetzt installieren“; Wavely sucht beim Start und danach alle 4 Stunden
 - Größeres Logo in der Seitenleiste, schärferes Symbol in der Taskleiste
 - Update-Eintrag in den Einstellungen überlappt nicht mehr, „Testversion“ ist aus der App verschwunden

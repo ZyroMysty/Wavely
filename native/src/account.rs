@@ -349,7 +349,7 @@ impl Account {
             "uid": self.logged_in().map(|s| json!(s.uid)).unwrap_or(Value::Null),
         });
         if with_info {
-            data["version"] = json!(concat!(env!("CARGO_PKG_VERSION"), " (nativ)"));
+            data["version"] = json!(env!("CARGO_PKG_VERSION"));
             data["system"] = json!("Windows");
         }
         let mut request = self
