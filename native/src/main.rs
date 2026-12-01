@@ -114,6 +114,9 @@ pub struct App {
     pub autoplay_blocked: AtomicBool,
     /// Song, dessen Cover der Mini-Player gerade hat
     pub mini_cover_key: Mutex<Option<String>>,
+    /// Vorab geladener nächster Song (player::preload_next) und für welchen Song es angestoßen wurde
+    pub preloaded: Mutex<Option<player::Preloaded>>,
+    pub preload_key: Mutex<Option<String>>,
     /// Cover, das die Wiedergabeleiste gerade zeigt bzw. lädt
     pub player_cover: Mutex<Option<String>>,
     pub sleep_end_of_track: AtomicBool,
@@ -391,6 +394,8 @@ impl App {
 
     pub fn load(self: &Arc<Self>, index: usize, start_at: f64) {
         self.stats_flush();
+        // Gegen Ende dieses Songs wieder den dann nächsten vorbereiten
+        *self.preload_key.lock().unwrap() = None;
         let track = {
             let mut s = self.state.lock().unwrap();
             let Some(track) = s.queue.get(index).cloned() else { return };
@@ -669,6 +674,10 @@ impl App {
                 };
                 self.stats_progress(position);
                 self.lyrics_progress(position);
+                // 25 Sekunden vor Schluss den nächsten Song vorbereiten
+                if duration > 30.0 && duration - position < 25.0 {
+                    player::preload_next(self);
+                }
                 if self.last_resume_save.lock().unwrap().elapsed().as_secs() >= 5 {
                     self.save_resume();
                 }
@@ -1021,6 +1030,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         room_generation: AtomicU64::new(0),
         autoplay_blocked: AtomicBool::new(false),
         mini_cover_key: Mutex::new(None),
+        preloaded: Mutex::new(None),
+        preload_key: Mutex::new(None),
         player_cover: Mutex::new(None),
         sleep_end_of_track: AtomicBool::new(false),
         sleep_token: AtomicU64::new(0),

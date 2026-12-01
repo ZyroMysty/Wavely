@@ -151,6 +151,14 @@ pub fn start_load(
             if let Some(source) = app.soundcloud_source(&track).await {
                 return Ok(engine.load(source.0, Some(source.1), start_at, lufs));
             }
+            // Schon vorab geladen (Ende des vorigen Songs, siehe preload_next)?
+            if start_at < 1.0 {
+                let key = format!("{}:{}", track.source, track.id);
+                let ready = app.preloaded.lock().unwrap().take_if(|p| p.key == key);
+                if let Some(p) = ready {
+                    return Ok(engine.load(Box::new(p.source), p.hint, start_at, lufs));
+                }
+            }
             let id = app.resolve_video(&track).await?;
             let hint = ytm.stream_hint(&id).await.map(str::to_string);
             let fetch_ytm = ytm.clone();
@@ -165,6 +173,68 @@ pub fn start_load(
         }
         .await;
         on_generation(result);
+    });
+}
+
+/// Vorab geladener Anfang des nächsten Songs (YouTube-Stream mit erstem Stück)
+pub struct Preloaded {
+    /// "quelle:id"
+    pub key: String,
+    pub source: HttpSource,
+    pub hint: Option<String>,
+}
+
+/// Nächsten Song schon gegen Ende des laufenden vorbereiten, damit er ohne „Lädt…“ startet:
+/// Stream-Adresse (yt-dlp braucht ein paar Sekunden) und das erste Stück holen.
+pub fn preload_next(app: &Arc<crate::App>) {
+    let next = {
+        let s = app.state.lock().unwrap();
+        if s.repeat == Repeat::One {
+            return;
+        }
+        match s.index {
+            Some(i) if i + 1 < s.queue.len() => s.queue.get(i + 1).cloned(),
+            _ if s.repeat == Repeat::All => s.queue.first().cloned(),
+            _ => None,
+        }
+    };
+    let Some(track) = next else { return };
+    let key = format!("{}:{}", track.source, track.id);
+    // Nur einmal je Song anstoßen
+    {
+        let mut started = app.preload_key.lock().unwrap();
+        if started.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        *started = Some(key.clone());
+    }
+    // Lokal und offline startet sofort; Spotify Premium spielt Spotify selbst
+    if track.path.as_ref().is_some_and(|p| std::path::Path::new(p).exists()) || app.offline.path_of(&track.id).is_some() {
+        return;
+    }
+    #[cfg(windows)]
+    if app.can_play_on_spotify(&track) {
+        return;
+    }
+    let app = app.clone();
+    let handle = app.rt.clone();
+    app.rt.clone().spawn(async move {
+        if track.source == "soundcloud" && !track.snipped {
+            // Lädt die Datei in den Zwischenspeicher, start_load findet sie dann sofort
+            let _ = app.soundcloud.prepared_file(&track.id).await;
+            return;
+        }
+        let Ok(id) = app.resolve_video(&track).await else { return };
+        let ytm = app.ytm.clone();
+        let hint = ytm.stream_hint(&id).await.map(str::to_string);
+        let fetch: FetchChunk = Arc::new(move |start, len| {
+            let ytm = ytm.clone();
+            let id = id.clone();
+            handle.block_on(async move { ytm.fetch(&id, start, len).await })
+        });
+        let Ok(Ok(source)) = tokio::task::spawn_blocking(move || HttpSource::open(fetch)).await else { return };
+        // Inzwischen weitergesprungen oder Warteschlange geändert? Dann verfällt es beim nächsten Laden
+        *app.preloaded.lock().unwrap() = Some(Preloaded { key, source, hint });
     });
 }
 

@@ -6,6 +6,7 @@ Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen w
 
 ## 1.0.1 – 2026-12-01
 - Wavely Native heißt jetzt einfach Wavely und ist die einzige Wavely: Startmenü, Apps-Liste und Task-Manager zeigen „Wavely“. Eine noch installierte alte Wavely wird beim Installieren ersetzt (Einstellungen, Anmeldungen und Playlists werden übernommen)
+- Der nächste Song startet ohne Wartezeit: Wavely bereitet ihn schon gegen Ende des laufenden vor
 - Die Wiedergabeleiste zeigt nach einem Songwechsel sofort den neuen Song, nicht mehr manchmal noch Titel, Cover oder Herz des vorigen
 - YouTube-Songs spielen wieder mit der Audioqualität „Premium“: klappt die Premium-Abfrage nicht, nimmt Wavely automatisch „Hoch“
 - Gefundene Updates erscheinen als Hinweis-Fenster mit den Neuerungen und „Jetzt installieren“; Wavely sucht beim Start und danach alle 4 Stunden
