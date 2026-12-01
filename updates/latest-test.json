@@ -1,11 +1,11 @@
 {
-  "version": "0.16.0-test.3",
-  "notes": "- Bilder werden in der Größe geladen, in der sie angezeigt werden – vorher oft das Zehnfache (z. B. 544 px für ein 40-px-Cover)\n- Lange Songlisten (ab 150 Songs, z. B. „Gefällt mir“) bauen nur die sichtbaren Zeilen auf: bei 400 Songs rund 15 MB weniger, bei Tausenden entsprechend mehr\n- Minimiert gibt Wavely noch mehr Speicher frei, die Musik läuft weiter\n- Diagnose zeigt zusätzlich den tatsächlich belegten Speicher des Rust-Teils und wie viele Likes, Verlaufs- und Playlist-Einträge geladen sind",
-  "pub_date": "2026-11-03T13:46:37.256Z",
+  "version": "1.0.0",
+  "notes": "- Neues Logo: eine Welle zwischen zwei Kreisen auf dunkler Kachel – in Taskleiste, Startmenü, Installer und Mini-Player\n- Warteschlange: Songs per Ziehen umsortieren, Knopf „Leeren“\n- Seltener gebrauchte Knöpfe der Wiedergabeleiste (Zusammen hören, Schlaf-Timer, Klang, Mini-Player) stecken in einem Drei-Punkte-Menü; aktive Funktionen bleiben sichtbar. Unter Einstellungen → Darstellung lassen sich wieder alle Knöpfe einblenden\n- Der Verlauf lässt sich zusätzlich über eine Lasche am rechten Fensterrand aus- und einklappen\n- Die Anmeldefenster für Google und SoundCloud merken sich das Konto (keine Zwei-Faktor-Abfrage bei jeder Anmeldung); neuer Knopf „Anmeldefenster zurücksetzen“\n- Der Einstellungs-Reiter „Bibliothek“ verschwindet, wenn „Lokale Musik“ ausgeschaltet ist\n- Wiedergabeleiste und Zeitangaben springen nicht mehr, auch nicht beim gemeinsamen Hören; Gäste laufen trotz abweichender PC-Uhr synchron\n- Liedtext-Knopf zeigt eine Sprechblase mit Note statt eines Mikrofons",
+  "pub_date": "2026-11-10T12:38:16.626Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NFQ2UEY0NWU0Zmo1T3F2NUc4a2FHQTU5NXlPTmNhRlY1R2RnbXZvcmZYQlpuK3VnVkZYUTFodGJVcW1QRW9xbmh4VmVPV21abWNRTmNBRjU5dUZ1N3djPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkzNjU3NzUxCWZpbGU6V2F2ZWx5XzAuMTYuMC10ZXN0LjNfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMTYuMC10ZXN0LjMKaTUrRTVBc0VaZGFHaUd6ZE11Rm9kSjBKc3M5NUJxenQ0dFZjTWpUa3hjS1haT3BDbWlQUmdWd2Nhd2dKNlhNYkVCRFZFMkI5UGJOYTFXMVJiM3lBQWc9PQo=",
-      "url": "https://github.com/ZyroMysty/Wavely/releases/download/v0.16.0-test.3/Wavely_0.16.0-test.3_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NGY2cE8zdjd3cklxQmJYelZNZVE3MmF4T2NHK2FPaUhrRnRkd1UrS0gxUlhETUtDbHJJWEZaQkFidUVYUjdQQldFS2l3UDZUbmN3ZWxsOFp4SXNjd3dZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0MzEzMTgzCWZpbGU6V2F2ZWx5LU5hdGl2ZV8xLjAuMF94NjQtc2V0dXAuZXhlCk1vRGpPclF3OEJkeEhtdmpBR1hCbkI4K2dRRGRuQ0hXUmFhSm5VUUNleTR3dkhqcTNrT21xSjlMQmNaQlFIdlpyb1A3c0NKSEM1TmdvN0ljWDdRbEJnPT0K",
+      "url": "https://github.com/ZyroMysty/Wavely/releases/download/v1.0.0/Wavely-Native_1.0.0_x64-setup.exe"
     }
   }
 }
