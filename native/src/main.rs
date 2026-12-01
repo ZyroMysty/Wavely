@@ -114,6 +114,8 @@ pub struct App {
     pub autoplay_blocked: AtomicBool,
     /// Song, dessen Cover der Mini-Player gerade hat
     pub mini_cover_key: Mutex<Option<String>>,
+    /// Cover, das die Wiedergabeleiste gerade zeigt bzw. lädt
+    pub player_cover: Mutex<Option<String>>,
     pub sleep_end_of_track: AtomicBool,
     pub sleep_token: AtomicU64,
     /// Gemessene Lautheit je Song (für die Angleichung)
@@ -201,6 +203,15 @@ impl App {
 
     /// Player-Leiste und Warteschlange aus dem Zustand aktualisieren
     fn sync_player(self: &Arc<Self>) {
+        // Zustand erst im UI-Thread lesen: sync_player läuft auch aus anderen Threads (Audio,
+        // Netz). Würde der Zustand vorher gelesen, könnte ein früher gelesener, älterer Stand
+        // nach einem neueren ankommen – dann zeigte die Leiste noch den vorigen Song.
+        let app = self.clone();
+        self.ui(move |ui| app.sync_player_now(ui));
+    }
+
+    /// Teil von sync_player im UI-Thread
+    fn sync_player_now(self: &Arc<Self>, ui: &AppWindow) {
         let (title, artist, has_track, playing, loading, error, duration, volume, muted, shuffle, repeat, index, art, position) = {
             let s = self.state.lock().unwrap();
             let t = s.current();
@@ -232,7 +243,7 @@ impl App {
         };
         let app = self.clone();
         let art_url = art.clone();
-        self.ui(move |ui| {
+        {
             let p = ui.global::<Player>();
             p.set_title(title.into());
             p.set_artist(artist.into());
@@ -271,24 +282,37 @@ impl App {
             p.set_liked(liked);
             match art {
                 Some(url) if !url.is_empty() => {
-                    p.set_has_cover(false);
-                    let weak = app.ui.clone();
-                    app.covers.load(&app, url, 112, move |image| {
-                        if let Some(ui) = weak.upgrade() {
-                            ui.global::<Player>().set_cover(image);
-                            ui.global::<Player>().set_has_cover(true);
-                            ui.set_repaint_flip(!ui.get_repaint_flip());
-                        }
-                    });
+                    // Gleiches Cover wie schon angezeigt: nicht erst ausblenden (kein Flackern)
+                    let same = *app.player_cover.lock().unwrap() == Some(url.clone());
+                    if !same {
+                        p.set_has_cover(false);
+                        *app.player_cover.lock().unwrap() = Some(url.clone());
+                        let weak = app.ui.clone();
+                        let a = app.clone();
+                        app.covers.load(&app, url.clone(), 112, move |image| {
+                            // Kommt das Bild eines vorigen Songs erst nach dem nächsten an, nicht anzeigen
+                            if *a.player_cover.lock().unwrap() != Some(url) {
+                                return;
+                            }
+                            if let Some(ui) = weak.upgrade() {
+                                ui.global::<Player>().set_cover(image);
+                                ui.global::<Player>().set_has_cover(true);
+                                ui.set_repaint_flip(!ui.get_repaint_flip());
+                            }
+                        });
+                    }
                 }
-                _ => p.set_has_cover(false),
+                _ => {
+                    *app.player_cover.lock().unwrap() = None;
+                    p.set_has_cover(false);
+                }
             }
             // Liedanzeige links in der Wiedergabeleiste: Slint zeichnet nur Bereiche neu, die es für
             // geändert hält, und übersieht diesen Teil manchmal (Titel, Cover und Herz blieben alt,
             // bis zufällig etwas anderes dort neu gezeichnet wurde). sync_player läuft nur bei echten
             // Änderungen (nicht beim Fortschritt), also hier das ganze Fenster neu zeichnen.
             app.force_full_repaint();
-        });
+        }
     }
 
     /// Warteschlange umsortieren (Ziehen); der laufende Song spielt weiter
@@ -997,6 +1021,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         room_generation: AtomicU64::new(0),
         autoplay_blocked: AtomicBool::new(false),
         mini_cover_key: Mutex::new(None),
+        player_cover: Mutex::new(None),
         sleep_end_of_track: AtomicBool::new(false),
         sleep_token: AtomicU64::new(0),
         loudness: Mutex::new(store.loudness()),
