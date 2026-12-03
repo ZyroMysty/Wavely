@@ -4,6 +4,10 @@ Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen w
 
 ## Unveröffentlicht
 
+## 1.0.2-test.1 – 2026-12-03
+- Songs, die YouTube erst ab 18 freigibt, spielen jetzt (z. B. „Fick ihn doch“ von Alligatoah): mit der Anmeldung bei YouTube Music. Dafür lädt Wavely beim ersten solchen Song einmalig ein Hilfsprogramm (rund 40 MB), deshalb braucht dieser Song ein paar Sekunden länger. Ohne Anmeldung sagt Wavely, woran es liegt, statt nur „konnte nicht geladen werden“
+- Ab-18-Songs lassen sich auch offline speichern
+
 ## 1.0.1 – 2026-12-03
 - Wavely Native heißt jetzt einfach Wavely und ist die einzige Wavely: Startmenü, Apps-Liste und Task-Manager zeigen „Wavely“. Eine noch installierte alte Wavely wird beim Installieren ersetzt (Einstellungen, Anmeldungen und Playlists werden übernommen)
 - Neue Einstellung „KI-Songs ausblenden“ (Einstellungen → YouTube Music): Songs mit „KI“ oder „AI“ im Namen und Songs unter 10.000 Aufrufen erscheinen nicht mehr in Suche, Startseite und Radio/Autoplay
