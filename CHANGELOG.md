@@ -4,6 +4,9 @@ Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen w
 
 ## Unveröffentlicht
 
+## 1.0.2 – 2026-12-03
+- Fehler werden automatisch gemeldet (Fehlertext, Wavely-Version, laufender Song und offene Seite), damit sie schneller behoben werden können – abschaltbar unter Einstellungen → Über Wavely → „Fehler automatisch melden“
+
 ## 1.0.2-test.2 – 2026-12-03
 - Fehler werden automatisch gemeldet (Fehlertext, Wavely-Version, laufender Song und offene Seite), damit sie schneller behoben werden können – abschaltbar unter Einstellungen → Über Wavely → „Fehler automatisch melden“
 
