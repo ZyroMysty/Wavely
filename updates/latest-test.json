@@ -1,11 +1,11 @@
 {
-  "version": "1.0.2-test.2",
+  "version": "1.0.2",
   "notes": "- Fehler werden automatisch gemeldet (Fehlertext, Wavely-Version, laufender Song und offene Seite), damit sie schneller behoben werden können – abschaltbar unter Einstellungen → Über Wavely → „Fehler automatisch melden“",
-  "pub_date": "2026-12-03T22:26:06.357Z",
+  "pub_date": "2026-12-03T22:39:03.455Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NGR6cm9oRGphbWh6bDB6MGFOckZUcmRvTkc1TXRUMHh5dWxTbWpBNm00VWEwREZIQlZFRG8yT3ZhNTZMeXZoNUFGVGxkclQwbSttZmtLUDlxSjRWS3djPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzM2NzQ5CWZpbGU6V2F2ZWx5XzEuMC4yLXRlc3QuMl94NjQtc2V0dXAuZXhlCms0bGhtNjNKZkRuazIxMmZTdWluWXpPcG1RUXJhekl6VG15S1E1OXhtZkdnT1laSnBTVUZtclZFbURtbkpHR28xSHZac2lPc2pVaXlzeTVWWjNvQkJRPT0K",
-      "url": "https://github.com/ZyroMysty/Wavely/releases/download/v1.0.2-test.2/Wavely_1.0.2-test.2_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NFpzRUhwQ09QZ0EveUpIZDVZRlJ1aHI2QVZkS2NsQkpnWUppN2xlYnh2Y2ROYUZkWjVxSDdKc3RKcVlqcWJsSDdESnVPNDVKREZsSWJ0QmNMOFVKMndjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzM3NTI2CWZpbGU6V2F2ZWx5XzEuMC4yX3g2NC1zZXR1cC5leGUKVkVHU0lhc2tnUWxzb3B3T0FtZWd1dmVJSEF2UnhUR3VPQkFubjV3QU8xWmx2ekhwNzVJckI4bnhSeXVwUmlMMUhHRUNmT3hISVVJTkpaWE1uajdTQmc9PQo=",
+      "url": "https://github.com/ZyroMysty/Wavely/releases/download/v1.0.2/Wavely_1.0.2_x64-setup.exe"
     }
   }
 }
