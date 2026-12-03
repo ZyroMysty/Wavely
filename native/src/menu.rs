@@ -550,7 +550,8 @@ impl App {
         let valid = !track.id.is_empty() && track.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
         if track.source == "youtube" && valid {
             let url = format!("https://www.youtube.com/watch?v={}", track.id);
-            let _ = std::process::Command::new("explorer").arg(url).spawn();
+            // Standardbrowser (wie bei Spotify/Last.fm); „explorer <url>“ öffnet je nach System den Explorer
+            let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url.as_str()]).spawn();
         }
     }
 
