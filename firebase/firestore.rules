@@ -24,7 +24,8 @@ service cloud.firestore {
     }
 
     // Fehlerberichte (automatisch aus Wavely, abschaltbar): jeder darf einen anlegen, auch ohne Konto.
-    // Mit Konto nur unter der eigenen UID. Lesen und löschen: nur die Entwicklerin (DEINE_UID wie oben).
+    // Mit Konto nur unter der eigenen UID. Lesen und löschen kann sie niemand über die App – nur du in
+    // der Firebase-Konsole (die Konsole gilt als Admin und ist von diesen Regeln nicht betroffen).
     match /errors/{id} {
       allow create: if request.resource.data.keys().hasOnly(['area', 'message', 'context', 'version', 'system', 'uid', 'createdAt'])
         && request.resource.data.area is string
@@ -34,7 +35,7 @@ service cloud.firestore {
         && request.resource.data.message.size() <= 2000
         && (!('context' in request.resource.data) || (request.resource.data.context is string && request.resource.data.context.size() <= 500))
         && (request.resource.data.uid == null || (request.auth != null && request.resource.data.uid == request.auth.uid));
-      allow read, delete: if request.auth != null && request.auth.uid == 'DEINE_UID';
+      allow read, update, delete: if false;
     }
 
     // Admins (bekommen Testversionen): Dokument admins/{UID} von Hand in der Konsole anlegen.
