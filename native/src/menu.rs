@@ -426,7 +426,10 @@ impl App {
         let app = self.clone();
         self.rt.spawn(async move {
             match ytm::ytm_radio(&app.ytm, seed.id.clone()).await {
-                Ok(radio) => {
+                Ok(mut radio) => {
+                    if app.hide_ai() {
+                        radio = ytm::hide_ai(&app.ytm, radio).await;
+                    }
                     let list: Vec<Track> = std::iter::once(seed).chain(radio.into_iter().map(Track::from)).collect();
                     let _ = slint::invoke_from_event_loop(move || app.play_list(list, 0));
                 }
@@ -533,6 +536,21 @@ impl App {
                     self.yt_open(YtPage::Search(name));
                 }
             }
+        }
+    }
+
+    /// Einstellung „KI-Songs ausblenden“
+    pub fn hide_ai(&self) -> bool {
+        self.settings.lock().unwrap().hide_ai_songs
+    }
+
+    /// Öffnet den laufenden YouTube-Song als Video auf youtube.com (nicht YouTube Music) im Browser.
+    pub fn open_current_video(self: &Arc<Self>) {
+        let Some(track) = self.state.lock().unwrap().current().cloned() else { return };
+        let valid = !track.id.is_empty() && track.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if track.source == "youtube" && valid {
+            let url = format!("https://www.youtube.com/watch?v={}", track.id);
+            let _ = std::process::Command::new("explorer").arg(url).spawn();
         }
     }
 

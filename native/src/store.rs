@@ -50,6 +50,8 @@ pub struct Settings {
     pub auto_update_check: bool,
     /// Beim Tempo die Tonhöhe beibehalten
     pub preserve_pitch: bool,
+    /// Mutmaßliche KI-Songs in Suche, Startseite und Radio/Autoplay ausblenden
+    pub hide_ai_songs: bool,
 }
 
 impl Settings {
@@ -67,6 +69,7 @@ impl Default for Settings {
             modules: Default::default(),
             auto_update_check: true,
             preserve_pitch: true,
+            hide_ai_songs: false,
             volume: 0.6,
             autoplay: true,
             discord_enabled: true,

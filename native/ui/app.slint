@@ -38,6 +38,9 @@ export global Player {
     in property <bool> liked;
     callback toggle-like();
     callback open-artist();
+    // YouTube-Song: Klick aufs Cover öffnet das Video auf youtube.com im Browser
+    in property <bool> can-open-video;
+    callback open-video();
 
     callback toggle-play();
     callback next();
@@ -723,6 +726,11 @@ component PlayerBar inherits Rectangle {
                 size: 56px;
                 source: Player.cover;
                 has-image: Player.has-cover;
+                TouchArea {
+                    enabled: Player.can-open-video;
+                    mouse-cursor: self.enabled ? pointer : default;
+                    clicked => { Player.open-video(); }
+                }
             }
             VerticalLayout {
                 alignment: center;

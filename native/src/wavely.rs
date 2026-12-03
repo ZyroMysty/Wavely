@@ -209,7 +209,11 @@ fn load_charts(app: &Arc<App>) {
     }
     let app = app.clone();
     app.rt.clone().spawn(async move {
-        if let Ok(home) = ytm::ytm_home(&app.ytm).await {
+        if let Ok(mut home) = ytm::ytm_home(&app.ytm).await {
+            if app.hide_ai() {
+                home.top_tracks = ytm::hide_ai(&app.ytm, home.top_tracks).await;
+                home.trending = ytm::hide_ai(&app.ytm, home.trending).await;
+            }
             *app.charts.lock().unwrap() = Some(home);
             let a = app.clone();
             let _ = slint::invoke_from_event_loop(move || a.refresh_if_showing(|p| matches!(p, PageKind::Home)));

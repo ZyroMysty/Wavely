@@ -45,6 +45,8 @@ pub struct Ytm {
     pub streams: Mutex<HashMap<String, StreamInfo>>,
     /// Signatur-Zeitstempel des aktuellen YouTube-Players (für die Verlaufs-Meldung)
     pub sts: Mutex<Option<(u64, Instant)>>,
+    /// Aufrufzahlen für „KI-Songs ausblenden“ (bis zum Beenden gemerkt)
+    pub views: Mutex<HashMap<String, u64>>,
 }
 
 impl Ytm {
@@ -65,6 +67,7 @@ impl Ytm {
             http: reqwest::Client::new(),
             streams: Mutex::new(HashMap::new()),
             sts: Mutex::new(None),
+            views: Mutex::new(HashMap::new()),
         })
     }
 
@@ -213,6 +216,9 @@ pub struct YtTrack {
     pub duration: f64,
     pub artwork_url: Option<String>,
     pub url: String,
+    /// Aufrufe, falls YouTube sie in der Liste mitliefert (sonst siehe `hide_ai`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub views: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -244,6 +250,7 @@ impl From<TrackItem> for YtTrack {
             album_id: t.album.as_ref().map(|a| a.id.clone()),
             album: t.album.map(|a| a.name),
             duration: t.duration.unwrap_or(0) as f64,
+            views: t.view_count,
         }
     }
 }
@@ -494,6 +501,64 @@ pub async fn ytm_radio(ytm: &Ytm, id: String) -> Result<Vec<YtTrack>, String> {
         .filter(|t| t.id != id)
         .map(Into::into)
         .collect())
+}
+
+// --- KI-Songs ausblenden -------------------------------------------------
+
+/// Unter so vielen Aufrufen gilt ein Song als KI-Song
+const AI_MIN_VIEWS: u64 = 10_000;
+/// So viele Aufrufzahlen gleichzeitig abfragen
+const AI_PARALLEL: usize = 8;
+
+/// YouTube kennzeichnet KI-Songs (noch) nicht in den Daten, die Wavely bekommt. Deshalb:
+/// „KI“, „AI“, „A.I.“, „Suno“ oder „Udio“ als eigenes Wort in Titel, Künstler oder Album.
+/// „KI“ und „AI“ nur großgeschrieben, damit z. B. die Sängerin „Ai“ nicht verschwindet.
+fn ai_name(t: &YtTrack) -> bool {
+    let texts = std::iter::once(t.title.as_str())
+        .chain(t.artist.as_deref())
+        .chain(t.album.as_deref())
+        .chain(t.artists.iter().map(|a| a.name.as_str()));
+    texts.into_iter().any(|text| {
+        text.contains("A.I.")
+            || text.split(|c: char| !c.is_alphanumeric()).any(|word| {
+                word == "KI" || word == "AI" || word.eq_ignore_ascii_case("suno") || word.eq_ignore_ascii_case("udio")
+            })
+    })
+}
+
+/// Aufrufe eines Videos (None, wenn YouTube nicht antwortet)
+async fn view_count(ytm: &Ytm, id: &str) -> Option<u64> {
+    if let Some(&views) = ytm.views.lock().await.get(id) {
+        return Some(views);
+    }
+    let raw = ytm
+        .rp
+        .query()
+        .raw(rustypipe::client::ClientType::DesktopMusic, "player", &serde_json::json!({ "videoId": id }))
+        .await
+        .ok()?;
+    let json: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let views = json["videoDetails"]["viewCount"].as_str()?.parse().ok()?;
+    ytm.views.lock().await.insert(id.to_string(), views);
+    Some(views)
+}
+
+/// Entfernt mutmaßliche KI-Songs (Name oder unter 10.000 Aufrufen). Ist die Aufrufzahl nicht
+/// zu bekommen, bleibt der Song – lieber einmal zu viel anzeigen als echte Musik verstecken.
+pub async fn hide_ai(ytm: &Ytm, tracks: Vec<YtTrack>) -> Vec<YtTrack> {
+    use futures::StreamExt;
+    futures::stream::iter(tracks.into_iter().filter(|t| !ai_name(t)))
+        .map(|t| async move {
+            let views = match t.views {
+                Some(v) => Some(v),
+                None => view_count(ytm, &t.id).await,
+            };
+            views.is_none_or(|v| v >= AI_MIN_VIEWS).then_some(t)
+        })
+        .buffered(AI_PARALLEL)
+        .filter_map(|t| async move { t })
+        .collect()
+        .await
 }
 
 // --- Konto & Bearbeiten (inoffizielle YouTube-Music-Schnittstellen) ------
@@ -804,4 +869,23 @@ pub async fn ytm_home(ytm: &Ytm) -> Result<YtHome, String> {
             .unwrap_or_default(),
         new_albums: albums.map(|a| a.into_iter().take(20).map(Into::into).collect()).unwrap_or_default(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn t(title: &str, artist: &str) -> YtTrack {
+        YtTrack { id: String::new(), title: title.into(), artist: Some(artist.into()), artists: vec![], album: None, album_id: None, duration: 0.0, artwork_url: None, url: String::new(), views: None }
+    }
+    /// „KI-Songs ausblenden“: Namensregel
+    #[test]
+    fn ai_names() {
+        assert!(ai_name(&t("Marcos KI Songs (Bailando con la Vida)", "Marcos KI Songs")));
+        assert!(ai_name(&t("Song", "Made with Suno")));
+        assert!(ai_name(&t("Dreams (A.I. Cover)", "x")));
+        assert!(!ai_name(&t("Get Lucky", "Daft Punk")));
+        assert!(!ai_name(&t("Planetarium", "Ai Otsuka")));
+        assert!(!ai_name(&t("Kiss", "Prince")));
+        assert!(!ai_name(&t("Bad Times Deep House", "imael")));
+    }
 }

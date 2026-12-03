@@ -92,7 +92,10 @@ pub async fn build(app: &Arc<App>, page: &YtPage, logged_in: bool) -> PageData {
             }
         }
         YtPage::Search(query) => match ytm::ytm_search(ytm, query.clone()).await {
-            Ok(results) => {
+            Ok(mut results) => {
+                if app.hide_ai() {
+                    results.tracks = ytm::hide_ai(ytm, results.tracks).await;
+                }
                 let empty = results.tracks.is_empty() && results.albums.is_empty() && results.playlists.is_empty();
                 if !results.tracks.is_empty() {
                     p.heading("Songs");

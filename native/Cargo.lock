@@ -6845,6 +6845,7 @@ dependencies = [
  "base64 0.22.1",
  "cpal",
  "discord-rich-presence",
+ "futures",
  "image",
  "lofty",
  "md-5",

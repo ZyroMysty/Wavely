@@ -398,6 +398,12 @@ fn full_page(app: &Arc<App>) -> PageData {
     // YouTube Music
     if s.module_on("youtube") {
     p.heading("YouTube Music");
+    p.toggle(
+        "hideAiSongs",
+        "KI-Songs ausblenden",
+        "Songs mit „KI“ oder „AI“ im Namen und Songs unter 10.000 Aufrufen nicht in Suche, Startseite und Radio zeigen",
+        s.hide_ai_songs,
+    );
     if app.yt_logged_in.load(Ordering::Relaxed) {
         p.button("youtube-logout", "Angemeldet", "Likes, Bibliothek und Verlauf von YouTube Music", "Abmelden");
         p.toggle("syncYouTubeHistory", "Verlauf mit YouTube Music abgleichen", "In Wavely gehörte Songs auch im YouTube-Music-Verlauf speichern", s.sync_you_tube_history);
@@ -638,6 +644,12 @@ impl App {
                 ("autoUpdateCheck", None) => s.auto_update_check = !s.auto_update_check,
                 ("testChannel", None) => s.test_channel = !s.test_channel,
                 ("preservePitch", None) => s.preserve_pitch = !s.preserve_pitch,
+                ("hideAiSongs", None) => {
+                    s.hide_ai_songs = !s.hide_ai_songs;
+                    // Startseiten-Charts beim nächsten Anzeigen neu laden (mit bzw. ohne Filter)
+                    *self.charts.lock().unwrap() = None;
+                    self.charts_loading.store(false, std::sync::atomic::Ordering::SeqCst);
+                }
                 ("playbackRate", Some(v)) => s.playback_rate = v.parse().unwrap_or(1.0),
                 ("outputDevice", Some(v)) => s.output_device = v,
                 ("eqPreset", Some(v)) => {

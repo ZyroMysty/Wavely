@@ -246,6 +246,7 @@ impl App {
                 _ => (false, false),
             }
         };
+        let can_open_video = self.state.lock().unwrap().current().is_some_and(|t| t.source == "youtube");
         let app = self.clone();
         let art_url = art.clone();
         {
@@ -285,6 +286,7 @@ impl App {
             }
             p.set_can_like(can_like);
             p.set_liked(liked);
+            p.set_can_open_video(can_open_video);
             match art {
                 Some(url) if !url.is_empty() => {
                     // Gleiches Cover wie schon angezeigt: nicht erst ausblenden (kein Flackern)
@@ -626,7 +628,10 @@ impl App {
                 Some(list) if !list.is_empty() => list.into_iter().map(Track::from).collect(),
                 _ => {
                     let Ok(video) = app.resolve_video(&seed).await else { return };
-                    let Ok(radio) = services::ytm::ytm_radio(&app.ytm, video).await else { return };
+                    let Ok(mut radio) = services::ytm::ytm_radio(&app.ytm, video).await else { return };
+                    if app.hide_ai() {
+                        radio = services::ytm::hide_ai(&app.ytm, radio).await;
+                    }
                     radio.into_iter().map(Track::from).collect()
                 }
             };
@@ -1225,6 +1230,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let a = app.clone();
     p.on_open_artist(move || a.open_current_artist());
+    let a = app.clone();
+    p.on_open_video(move || a.open_current_video());
     let a = app.clone();
     ui.global::<ColorPick>().on_apply(move |c| {
         a.setting_input("accent", &format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue()));
