@@ -4,16 +4,16 @@ Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen w
 
 ## Unveröffentlicht
 
-## 1.0.1 – 2026-12-01
+## 1.0.1 – 2026-12-03
 - Wavely Native heißt jetzt einfach Wavely und ist die einzige Wavely: Startmenü, Apps-Liste und Task-Manager zeigen „Wavely“. Eine noch installierte alte Wavely wird beim Installieren ersetzt (Einstellungen, Anmeldungen und Playlists werden übernommen)
 - Neue Einstellung „KI-Songs ausblenden“ (Einstellungen → YouTube Music): Songs mit „KI“ oder „AI“ im Namen und Songs unter 10.000 Aufrufen erscheinen nicht mehr in Suche, Startseite und Radio/Autoplay
-- Klick aufs Cover in der Wiedergabeleiste öffnet den laufenden YouTube-Song als Video auf youtube.com im Browser
+- Klick aufs Cover in der Wiedergabeleiste öffnet den laufenden YouTube-Song auf youtube.com im Browser – als Musikvideo, wenn es eins gibt
 - Der nächste Song startet ohne Wartezeit: Wavely bereitet ihn schon gegen Ende des laufenden vor
 - Die Wiedergabeleiste zeigt nach einem Songwechsel sofort den neuen Song, nicht mehr manchmal noch Titel, Cover oder Herz des vorigen
 - YouTube-Songs spielen wieder mit der Audioqualität „Premium“: klappt die Premium-Abfrage nicht, nimmt Wavely automatisch „Hoch“
 - Gefundene Updates erscheinen als Hinweis-Fenster mit den Neuerungen und „Jetzt installieren“; Wavely sucht beim Start und danach alle 4 Stunden
 - Größeres Logo in der Seitenleiste, schärferes Symbol in der Taskleiste
-- Update-Eintrag in den Einstellungen überlappt nicht mehr, „Testversion“ ist aus der App verschwunden
+- Update-Eintrag in den Einstellungen überlappt nicht mehr
 
 ## 1.0.0 – 2026-11-10
 - Neues Logo: eine Welle zwischen zwei Kreisen auf dunkler Kachel – in Taskleiste, Startmenü, Installer und Mini-Player
