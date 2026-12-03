@@ -1,11 +1,11 @@
 {
-  "version": "1.0.1",
-  "notes": "- Wavely Native heißt jetzt einfach Wavely und ist die einzige Wavely: Startmenü, Apps-Liste und Task-Manager zeigen „Wavely“. Eine noch installierte alte Wavely wird beim Installieren ersetzt (Einstellungen, Anmeldungen und Playlists werden übernommen)\n- Neue Einstellung „KI-Songs ausblenden“ (Einstellungen → YouTube Music): Songs mit „KI“ oder „AI“ im Namen und Songs unter 10.000 Aufrufen erscheinen nicht mehr in Suche, Startseite und Radio/Autoplay\n- Klick aufs Cover in der Wiedergabeleiste öffnet den laufenden YouTube-Song auf youtube.com im Browser – als Musikvideo, wenn es eins gibt\n- Der nächste Song startet ohne Wartezeit: Wavely bereitet ihn schon gegen Ende des laufenden vor\n- Die Wiedergabeleiste zeigt nach einem Songwechsel sofort den neuen Song, nicht mehr manchmal noch Titel, Cover oder Herz des vorigen\n- YouTube-Songs spielen wieder mit der Audioqualität „Premium“: klappt die Premium-Abfrage nicht, nimmt Wavely automatisch „Hoch“\n- Gefundene Updates erscheinen als Hinweis-Fenster mit den Neuerungen und „Jetzt installieren“; Wavely sucht beim Start und danach alle 4 Stunden\n- Größeres Logo in der Seitenleiste, schärferes Symbol in der Taskleiste\n- Update-Eintrag in den Einstellungen überlappt nicht mehr",
-  "pub_date": "2026-12-03T18:53:30.472Z",
+  "version": "1.0.2-test.1",
+  "notes": "- Songs, die YouTube erst ab 18 freigibt, spielen jetzt (z. B. „Fick ihn doch“ von Alligatoah): mit der Anmeldung bei YouTube Music. Dafür lädt Wavely beim ersten solchen Song einmalig ein Hilfsprogramm (rund 40 MB), deshalb braucht dieser Song ein paar Sekunden länger. Ohne Anmeldung sagt Wavely, woran es liegt, statt nur „konnte nicht geladen werden“\n- Ab-18-Songs lassen sich auch offline speichern",
+  "pub_date": "2026-12-03T20:27:51.283Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NFVlWnBGdnEvdGN1VUtrODZYSkNVQkxnbWJ4VWFMNGcrMGM4a2J2V2F0Z0lMWEpxUnVuaWJkeUk2UW1CTjQzSndhTmhwRGY5ZXdNOEJuK2oxOHF4aXcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzIzOTc5CWZpbGU6V2F2ZWx5XzEuMC4xX3g2NC1zZXR1cC5leGUKM3E4M2VLcjFwSFUzb3BjR2FVK1NtNWJLMitQY2xYT3U2NFBkdUFRWEIxWGVZSGtFaTVWQkhPd1RpU0crcDZFb3U0UGlnY2dDdHo4L0ZlTkJadGg5Q0E9PQo=",
-      "url": "https://github.com/ZyroMysty/Wavely/releases/download/v1.0.1/Wavely_1.0.1_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NFRwc1BmYUV3TEp2S3ZweXZhSFR5ajB6MEJKRzJjZlVjNncyQWZXcUkyNzZ1QmszUFNzSkdXbmxnVG0vTHRIeUxydm14a0F3bWhBb3JVRXRQdmNVY0F3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzI5NTk5CWZpbGU6V2F2ZWx5XzEuMC4yLXRlc3QuMV94NjQtc2V0dXAuZXhlClVKTlNrd2VvK2w2cjVIU1FHOStRNVp0SGZBcWNaYzN6YmtVZ2VVNGR1RVBHc2s0YzljSWpNT2JWQXV5Z05ta0gyS0NlS1BxaDlGTmNEaFc5eGkxU0NRPT0K",
+      "url": "https://github.com/ZyroMysty/Wavely/releases/download/v1.0.2-test.1/Wavely_1.0.2-test.1_x64-setup.exe"
     }
   }
 }
