@@ -500,6 +500,7 @@ fn full_page(app: &Arc<App>) -> PageData {
         None => p.button("update-check", "Updates", "Neue Versionen kommen von GitHub und werden vor der Installation geprüft", "Jetzt suchen"),
     }
     p.toggle("autoUpdateCheck", "Automatisch nach Updates suchen", "Beim Start und alle paar Stunden; installiert wird erst, wenn du es bestätigst", s.auto_update_check);
+    p.toggle("errorReports", "Fehler automatisch melden", "Schickt Fehlermeldungen mit Version, laufendem Song und offener Seite an Wavely, damit sie behoben werden können", s.error_reports);
     if app.account.admin.load(Ordering::Relaxed) {
         p.toggle("testChannel", "Testversionen erhalten (Admin)", "Neue Testversionen kommen zusätzlich als Update; ausgeschaltet gibt es wieder die stabile Version", s.test_channel);
         p.button("version-pick", "Version auswählen (Admin)", "Eine bestimmte Version installieren, auch eine ältere", "Auswählen");
@@ -642,6 +643,7 @@ impl App {
                 ("miniMinimizesMain", None) => s.mini_minimizes_main = !s.mini_minimizes_main,
                 ("startMinimized", None) => s.start_minimized = !s.start_minimized,
                 ("autoUpdateCheck", None) => s.auto_update_check = !s.auto_update_check,
+                ("errorReports", None) => s.error_reports = !s.error_reports,
                 ("testChannel", None) => s.test_channel = !s.test_channel,
                 ("preservePitch", None) => s.preserve_pitch = !s.preserve_pitch,
                 ("hideAiSongs", None) => {

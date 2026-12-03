@@ -22,6 +22,9 @@ fn item(id: &str, label: &str, icon: &str, separator: bool, chevron: bool) -> Me
 
 impl App {
     pub fn toast(self: &Arc<Self>, text: &str, error: bool) {
+        if error {
+            crate::errorlog::report("meldung", text);
+        }
         let token = self.toast_token.fetch_add(1, Ordering::SeqCst) + 1;
         let text = text.to_string();
         let app = self.clone();

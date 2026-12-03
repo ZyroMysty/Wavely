@@ -69,7 +69,9 @@ impl PageData {
     }
 
     pub fn error(&mut self, text: impl Into<String>) {
-        self.rows.push(RowData { kind: "message", text: text.into(), number: 1, ..Default::default() });
+        let text = text.into();
+        crate::errorlog::report("seite", &text);
+        self.rows.push(RowData { kind: "message", text, number: 1, ..Default::default() });
     }
 
     pub fn text(&mut self, text: impl Into<String>) {

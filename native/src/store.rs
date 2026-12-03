@@ -52,6 +52,8 @@ pub struct Settings {
     pub preserve_pitch: bool,
     /// Mutmaßliche KI-Songs in Suche, Startseite und Radio/Autoplay ausblenden
     pub hide_ai_songs: bool,
+    /// Fehler automatisch an Wavely melden (Firebase)
+    pub error_reports: bool,
 }
 
 impl Settings {
@@ -70,6 +72,7 @@ impl Default for Settings {
             auto_update_check: true,
             preserve_pitch: true,
             hide_ai_songs: false,
+            error_reports: true,
             volume: 0.6,
             autoplay: true,
             discord_enabled: true,

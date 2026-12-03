@@ -4,6 +4,7 @@
 mod account;
 mod audio;
 mod covers;
+mod errorlog;
 mod host;
 mod icon;
 mod keys;
@@ -441,6 +442,7 @@ impl App {
     fn load_audio(self: &Arc<Self>, index: usize, track: Track, start_at: f64) {
         let app = self.clone();
         let title = track.title.clone();
+        let context = format!("Song {}:{} „{}“ von {}", track.source, track.id, track.title, track.artist.as_deref().unwrap_or("?"));
         player::start_load(self, track, start_at, move |result| {
             let mut s = app.state.lock().unwrap();
             if s.index != Some(index) {
@@ -452,6 +454,7 @@ impl App {
                     s.loading = false;
                     s.error = Some(format!("„{title}“ konnte nicht geladen werden: {e}"));
                     drop(s);
+                    crate::errorlog::report_with("wiedergabe", &e, Some(context.clone()));
                     app.sync_player();
                 }
             }
@@ -976,6 +979,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let paths = host::Paths::init()?;
+    errorlog::install_panic_hook(&paths.data);
     let ytdlp = YtDlp::init(&paths)?;
     let ytm = Arc::new(Ytm::new(&paths, ytdlp)?);
 
@@ -1062,6 +1066,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         last_resume_save: Mutex::new(std::time::Instant::now()),
     });
     *app_slot.lock().unwrap() = Some(app.clone());
+    errorlog::start(&app);
     app.engine.set_gain(player::gain(settings.volume, false));
     app.apply_appearance();
     app.restore_resume();

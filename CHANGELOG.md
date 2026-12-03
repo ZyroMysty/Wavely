@@ -3,6 +3,7 @@
 Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen wird daraus der Abschnitt der neuen Version; dessen Text zeigt Wavely im Update-Hinweis an.
 
 ## Unveröffentlicht
+- Fehler werden automatisch gemeldet (Fehlertext, Wavely-Version, laufender Song und offene Seite), damit sie schneller behoben werden können – abschaltbar unter Einstellungen → Über Wavely → „Fehler automatisch melden“
 
 ## 1.0.2-test.1 – 2026-12-03
 - Songs, die YouTube erst ab 18 freigibt, spielen jetzt (z. B. „Fick ihn doch“ von Alligatoah): mit der Anmeldung bei YouTube Music. Dafür lädt Wavely beim ersten solchen Song einmalig ein Hilfsprogramm (rund 40 MB), deshalb braucht dieser Song ein paar Sekunden länger. Ohne Anmeldung sagt Wavely, woran es liegt, statt nur „konnte nicht geladen werden“

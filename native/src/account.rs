@@ -369,6 +369,33 @@ impl Account {
         }
     }
 
+    /// Fehlerbericht schicken (geht auch ohne Konto; lesen kann ihn nur die Projekt-Inhaberin)
+    pub async fn send_error(&self, area: &str, message: &str, context: &str) -> Result<(), String> {
+        let cut = |s: &str, n: usize| s.trim().chars().take(n).collect::<String>();
+        let uid = self.logged_in().map(|s| json!(s.uid)).unwrap_or(Value::Null);
+        let body = json!({ "fields": {
+            "area": to_value(&json!(cut(area, 40))),
+            "message": to_value(&json!(cut(message, 2000))),
+            "context": to_value(&json!(cut(context, 500))),
+            "version": to_value(&json!(env!("CARGO_PKG_VERSION"))),
+            "system": to_value(&json!("Windows")),
+            "uid": to_value(&uid),
+            "createdAt": { "timestampValue": format_timestamp(now_ms() / 1000) },
+        } });
+        let mut request = self.http.post(format!("{}?key={API_KEY}", Self::docs_url("errors"))).json(&body);
+        if self.logged_in().is_some() {
+            if let Ok(token) = self.id_token().await {
+                request = request.bearer_auth(token);
+            }
+        }
+        let response = request.send().await.map_err(err)?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            Err(format!("Fehlerbericht abgelehnt ({})", response.status()))
+        }
+    }
+
     /// Alle Playlists des Kontos: (Playlist, gelöscht)
     pub async fn fetch_playlists(&self, uid: &str) -> Result<Vec<(Playlist, bool)>, String> {
         let mut out = Vec::new();
