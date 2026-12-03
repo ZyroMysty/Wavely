@@ -1,11 +1,11 @@
 {
-  "version": "1.0.2-test.1",
-  "notes": "- Songs, die YouTube erst ab 18 freigibt, spielen jetzt (z. B. „Fick ihn doch“ von Alligatoah): mit der Anmeldung bei YouTube Music. Dafür lädt Wavely beim ersten solchen Song einmalig ein Hilfsprogramm (rund 40 MB), deshalb braucht dieser Song ein paar Sekunden länger. Ohne Anmeldung sagt Wavely, woran es liegt, statt nur „konnte nicht geladen werden“\n- Ab-18-Songs lassen sich auch offline speichern",
-  "pub_date": "2026-12-03T20:27:51.283Z",
+  "version": "1.0.2-test.2",
+  "notes": "- Fehler werden automatisch gemeldet (Fehlertext, Wavely-Version, laufender Song und offene Seite), damit sie schneller behoben werden können – abschaltbar unter Einstellungen → Über Wavely → „Fehler automatisch melden“",
+  "pub_date": "2026-12-03T22:26:06.357Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NFRwc1BmYUV3TEp2S3ZweXZhSFR5ajB6MEJKRzJjZlVjNncyQWZXcUkyNzZ1QmszUFNzSkdXbmxnVG0vTHRIeUxydm14a0F3bWhBb3JVRXRQdmNVY0F3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzI5NTk5CWZpbGU6V2F2ZWx5XzEuMC4yLXRlc3QuMV94NjQtc2V0dXAuZXhlClVKTlNrd2VvK2w2cjVIU1FHOStRNVp0SGZBcWNaYzN6YmtVZ2VVNGR1RVBHc2s0YzljSWpNT2JWQXV5Z05ta0gyS0NlS1BxaDlGTmNEaFc5eGkxU0NRPT0K",
-      "url": "https://github.com/ZyroMysty/Wavely/releases/download/v1.0.2-test.1/Wavely_1.0.2-test.1_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NGR6cm9oRGphbWh6bDB6MGFOckZUcmRvTkc1TXRUMHh5dWxTbWpBNm00VWEwREZIQlZFRG8yT3ZhNTZMeXZoNUFGVGxkclQwbSttZmtLUDlxSjRWS3djPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzM2NzQ5CWZpbGU6V2F2ZWx5XzEuMC4yLXRlc3QuMl94NjQtc2V0dXAuZXhlCms0bGhtNjNKZkRuazIxMmZTdWluWXpPcG1RUXJhekl6VG15S1E1OXhtZkdnT1laSnBTVUZtclZFbURtbkpHR28xSHZac2lPc2pVaXlzeTVWWjNvQkJRPT0K",
+      "url": "https://github.com/ZyroMysty/Wavely/releases/download/v1.0.2-test.2/Wavely_1.0.2-test.2_x64-setup.exe"
     }
   }
 }
