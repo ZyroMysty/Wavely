@@ -544,15 +544,31 @@ impl App {
         self.settings.lock().unwrap().hide_ai_songs
     }
 
-    /// Öffnet den laufenden YouTube-Song als Video auf youtube.com (nicht YouTube Music) im Browser.
+    /// Öffnet den laufenden YouTube-Song auf youtube.com im Browser – als Musikvideo, wenn es eins
+    /// gibt (Schalter „Song / Video“ in YouTube Music), sonst den Song selbst.
     pub fn open_current_video(self: &Arc<Self>) {
         let Some(track) = self.state.lock().unwrap().current().cloned() else { return };
-        let valid = !track.id.is_empty() && track.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-        if track.source == "youtube" && valid {
-            let url = format!("https://www.youtube.com/watch?v={}", track.id);
+        let valid = |id: &str| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if track.source != "youtube" || !valid(&track.id) {
+            return;
+        }
+        let app = self.clone();
+        self.rt.spawn(async move {
+            // Angemeldet kennt YouTube Music das Gegenstück genau; sonst über die Video-Suche
+            let video = if app.yt_logged_in.load(std::sync::atomic::Ordering::Relaxed) {
+                ytm::video_counterpart(&app.ytm, &track.id).await
+            } else {
+                let mut artists: Vec<String> = track.artists.iter().map(|a| a.name.clone()).collect();
+                if artists.is_empty() {
+                    artists.extend(track.artist.clone());
+                }
+                ytm::video_version(&app.ytm, &track.id, &track.title, &artists, track.duration).await
+            };
+            let id = video.filter(|v| valid(v)).unwrap_or(track.id);
+            let url = format!("https://www.youtube.com/watch?v={id}");
             // Standardbrowser (wie bei Spotify/Last.fm); „explorer <url>“ öffnet je nach System den Explorer
             let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url.as_str()]).spawn();
-        }
+        });
     }
 
     pub fn yt_init(self: &Arc<Self>) {

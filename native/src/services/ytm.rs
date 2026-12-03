@@ -526,6 +526,84 @@ fn ai_name(t: &YtTrack) -> bool {
     })
 }
 
+/// Video-Version eines Songs (Schalter „Song / Video“ in YouTube Music), falls es eine gibt.
+/// YouTube Music verrät das Gegenstück ohne Anmeldung nicht, deshalb über die Video-Suche:
+/// gleicher Titel, gleicher Künstler und ähnliche Länge.
+pub async fn video_version(ytm: &Ytm, id: &str, title: &str, artists: &[String], duration: f64) -> Option<String> {
+    let query = format!("{title} {}", artists.first().map(String::as_str).unwrap_or(""));
+    let result = ytm.rp.query().music_search_videos(query.trim()).await.ok()?;
+    pick_video(&result.items.items, id, title, artists, duration)
+}
+
+/// Angemeldet: Gegenstück aus der Warteschlangen-Antwort von „next“ (wie der Schalter „Song / Video“)
+pub async fn video_counterpart(ytm: &Ytm, id: &str) -> Option<String> {
+    let body = serde_json::json!({ "videoId": id, "enablePersistentPlaylistPanel": true, "isAudioOnly": true, "tunerSettingValue": "AUTOMIX_SETTING_NORMAL" });
+    let json = yt_request(ytm, "next", body).await.ok()?;
+    find_counterpart(&json, id)
+}
+
+/// Sucht den Eintrag des Songs `id` und liefert die Video-ID seines Gegenstücks
+fn find_counterpart(value: &serde_json::Value, id: &str) -> Option<String> {
+    match value {
+        serde_json::Value::Object(map) => {
+            if let Some(wrapper) = map.get("playlistPanelVideoWrapperRenderer") {
+                if wrapper["primaryRenderer"]["playlistPanelVideoRenderer"]["videoId"].as_str() == Some(id) {
+                    return wrapper["counterpart"]
+                        .as_array()?
+                        .iter()
+                        .filter_map(|c| c["counterpartRenderer"]["playlistPanelVideoRenderer"]["videoId"].as_str())
+                        .find(|v| *v != id)
+                        .map(str::to_string);
+                }
+            }
+            map.values().find_map(|v| find_counterpart(v, id))
+        }
+        serde_json::Value::Array(list) => list.iter().find_map(|v| find_counterpart(v, id)),
+        _ => None,
+    }
+}
+
+/// Titel ohne Klammerzusätze wie „(feat. …)“ oder „[Official Video]“, klein und ohne Satzzeichen
+fn plain_title(title: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0;
+    for c in title.chars() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = (depth - 1).max(0),
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    let lower = out.to_lowercase();
+    let lower = lower.split(" - ").last().unwrap_or(&lower).to_string();
+    lower.chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn pick_video(items: &[TrackItem], id: &str, title: &str, artists: &[String], duration: f64) -> Option<String> {
+    let want = plain_title(title);
+    if want.is_empty() {
+        return None;
+    }
+    let artists: Vec<String> = artists.iter().map(|a| a.to_lowercase()).collect();
+    items
+        .iter()
+        .filter(|v| v.id != id)
+        .find(|v| {
+            let name = plain_title(&v.name);
+            let same_title = name == want || name.contains(&want);
+            let same_artist = v.artists.iter().any(|a| artists.contains(&a.name.to_lowercase()))
+                || artists.iter().any(|a| v.name.to_lowercase().contains(a.as_str()));
+            // Musikvideos sind oft etwas länger (Intro, Abspann)
+            let similar_length = match v.duration {
+                Some(d) if duration > 0.0 => (d as f64 - duration).abs() <= 120.0,
+                _ => true,
+            };
+            same_title && same_artist && similar_length
+        })
+        .map(|v| v.id.clone())
+}
+
 /// Aufrufe eines Videos (None, wenn YouTube nicht antwortet)
 async fn view_count(ytm: &Ytm, id: &str) -> Option<u64> {
     if let Some(&views) = ytm.views.lock().await.get(id) {
@@ -877,6 +955,26 @@ mod tests {
     fn t(title: &str, artist: &str) -> YtTrack {
         YtTrack { id: String::new(), title: title.into(), artist: Some(artist.into()), artists: vec![], album: None, album_id: None, duration: 0.0, artwork_url: None, url: String::new(), views: None }
     }
+    /// Video-Version zum Song (Netz nötig): cargo test -- --ignored video_version_live
+    #[test]
+    #[ignore]
+    fn video_version_live() {
+        let dir = std::env::temp_dir().join("wavely-test-rp");
+        std::fs::create_dir_all(&dir).unwrap();
+        let rp = RustyPipe::builder().storage_dir(&dir).build().unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for id in ["x9xQZQn-3ok", "4D7u5KF7SP8"] {
+            let details = rt.block_on(rp.query().music_details(id)).unwrap();
+            let t = details.track;
+            let artists: Vec<String> = t.artists.iter().map(|a| a.name.clone()).collect();
+            let query = format!("{} {}", t.name, artists.first().cloned().unwrap_or_default());
+            let found = rt.block_on(rp.query().music_search_videos(query.trim())).unwrap();
+            let video = pick_video(&found.items.items, id, &t.name, &artists, t.duration.unwrap_or(0) as f64);
+            println!("{id} „{}“ von {:?} → Video {video:?}", t.name, artists);
+            assert!(video.is_some());
+        }
+    }
+
     /// „KI-Songs ausblenden“: Namensregel
     #[test]
     fn ai_names() {
