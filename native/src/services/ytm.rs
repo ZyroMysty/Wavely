@@ -454,18 +454,16 @@ pub async fn ytm_prefetch(ytm: &Ytm, id: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Audioqualität für Streaming und Downloads setzen. Für „Premium“ bekommt yt-dlp die
-/// YouTube-Anmeldung als Cookie-Datei (sonst liefert YouTube keine 256-kbit-Streams).
+/// Audioqualität für Streaming und Downloads setzen. yt-dlp bekommt die YouTube-Anmeldung als
+/// Cookie-Datei: für „Premium“ (256 kbit) und für Ab-18-Songs (nur mit Anmeldung abspielbar).
 pub async fn set_audio_quality(
     ytm: &Ytm,
     stream: crate::services::ytdlp::Quality,
     download: crate::services::ytdlp::Quality,
 ) -> Result<(), String> {
-    use crate::services::ytdlp::Quality;
     let path = ytm.login_marker.with_file_name("cookies.txt");
-    let wants_premium = stream == Quality::Premium || download == Quality::Premium;
     let cookies = match ytm.rp.user_auth_cookie_header() {
-        Some((header, _)) if wants_premium => {
+        Some((header, _)) => {
             // Netscape-Format, wie yt-dlp es erwartet
             let expires = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -481,7 +479,7 @@ pub async fn set_audio_quality(
             std::fs::write(&path, text).map_err(err)?;
             Some(path)
         }
-        _ => {
+        None => {
             let _ = std::fs::remove_file(&path);
             None
         }

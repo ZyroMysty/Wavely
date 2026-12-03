@@ -14,6 +14,9 @@ use tokio::process::Command;
 const UPDATE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// Unter Windows kein Konsolenfenster öffnen
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Deno (JavaScript-Umgebung): yt-dlp braucht sie für Ab-18-Songs, die nur mit Anmeldung kommen –
+/// YouTube verlangt dann ein JavaScript-Rätsel. Wird erst beim ersten solchen Song geladen.
+const DENO_ZIP: &str = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip";
 
 /// Gewünschte Audioqualität (Einstellungen → Wiedergabe / Offline)
 #[derive(Clone, Copy, PartialEq, Default, serde::Deserialize)]
@@ -43,7 +46,7 @@ impl Quality {
 struct QualitySettings {
     stream: Quality,
     download: Quality,
-    /// Cookie-Datei mit der YouTube-Anmeldung (nur für „Premium“)
+    /// Cookie-Datei mit der YouTube-Anmeldung (für „Premium“ und Ab-18-Songs)
     cookies: Option<PathBuf>,
 }
 
@@ -56,6 +59,8 @@ pub struct YtDlp {
     quality: std::sync::Arc<std::sync::Mutex<QualitySettings>>,
     /// Zeitpunkt, an dem „Premium“ zuletzt fehlgeschlagen ist
     premium_failed: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    /// Deno nur einmal gleichzeitig laden
+    deno_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
 }
 
 pub struct AudioInfo {
@@ -97,7 +102,7 @@ impl YtDlp {
             std::fs::copy(&bundled, &path)
                 .map_err(|e| format!("yt-dlp nicht gefunden ({}): {e}", bundled.display()))?;
         }
-        Ok(Self { path, quality: Default::default(), premium_failed: Default::default() })
+        Ok(Self { path, quality: Default::default(), premium_failed: Default::default(), deno_lock: Default::default() })
     }
 
     pub fn set_quality(&self, stream: Quality, download: Quality, cookies: Option<PathBuf>) {
@@ -177,20 +182,24 @@ impl YtDlp {
     pub async fn download_url(&self, url: &str, name: &str, dir: &std::path::Path) -> Result<PathBuf, String> {
         let youtube = url.contains("youtube.com");
         if self.wants_premium(true, youtube) {
-            match self.try_download(url, name, dir, true).await {
+            match self.try_download(url, name, dir, true, &[]).await {
                 Ok(path) => return Ok(path),
                 Err(_) => self.mark_premium_failed(),
             }
         }
-        self.try_download(url, name, dir, false).await
+        match self.try_download(url, name, dir, false, &[]).await {
+            Err(e) if youtube && age_restricted(&e) => self.try_download(url, name, dir, false, &self.age_args().await?).await,
+            result => result,
+        }
     }
 
-    async fn try_download(&self, url: &str, name: &str, dir: &std::path::Path, premium: bool) -> Result<PathBuf, String> {
+    async fn try_download(&self, url: &str, name: &str, dir: &std::path::Path, premium: bool, extra: &[String]) -> Result<PathBuf, String> {
         let template = dir.join(format!("{name}.%(ext)s"));
         let youtube = url.contains("youtube.com");
         let output = self
             .command()
             .args(self.quality_args(true, youtube, premium))
+            .args(extra)
             .args([
                 "--no-playlist",
                 "--no-warnings",
@@ -224,18 +233,52 @@ impl YtDlp {
     /// angemeldete Abfrage oder liefert nur Segment-Streams), geht es ohne Anmeldung weiter.
     pub async fn audio(&self, video_id: &str) -> Result<AudioInfo, String> {
         if self.wants_premium(false, true) {
-            match self.try_audio(video_id, true).await {
+            match self.try_audio(video_id, true, &[]).await {
                 Ok(info) => return Ok(info),
                 Err(_) => self.mark_premium_failed(),
             }
         }
-        self.try_audio(video_id, false).await
+        match self.try_audio(video_id, false, &[]).await {
+            Err(e) if age_restricted(&e) => self.try_audio(video_id, false, &self.age_args().await?).await,
+            result => result,
+        }
     }
 
-    async fn try_audio(&self, video_id: &str, premium: bool) -> Result<AudioInfo, String> {
+    /// Zusätzliche Argumente für Ab-18-Songs: Anmeldung + JavaScript-Umgebung
+    async fn age_args(&self) -> Result<Vec<String>, String> {
+        let cookies = self.quality.lock().unwrap().cookies.clone();
+        let Some(cookies) = cookies.filter(|c| c.exists()) else {
+            return Err("Ab 18 – dafür bei YouTube Music anmelden (Einstellungen → YouTube Music)".into());
+        };
+        let deno = self.ensure_deno().await.map_err(|e| format!("Ab 18 – Hilfsprogramm konnte nicht geladen werden: {e}"))?;
+        Ok(vec![
+            "--cookies".into(),
+            cookies.to_string_lossy().into_owned(),
+            "--js-runtimes".into(),
+            format!("deno:{}", deno.display()),
+        ])
+    }
+
+    /// Deno neben yt-dlp, beim ersten Bedarf von GitHub geladen (Prüfsumme wird kontrolliert)
+    async fn ensure_deno(&self) -> Result<PathBuf, String> {
+        let path = self.path.with_file_name("deno.exe");
+        let _guard = self.deno_lock.lock().await;
+        if path.exists() {
+            return Ok(path);
+        }
+        let dir = self.path.with_file_name("deno-download");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(err)?;
+        let result = download_deno(&dir, &path).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        result.map(|_| path)
+    }
+
+    async fn try_audio(&self, video_id: &str, premium: bool, extra: &[String]) -> Result<AudioInfo, String> {
         let output = self
             .command()
             .args(self.quality_args(false, true, premium))
+            .args(extra)
             .args([
                 "-J",
                 "--no-playlist",
@@ -268,5 +311,88 @@ impl YtDlp {
             mime: mime.into(),
             headers: format.http_headers.into_iter().collect(),
         })
+    }
+}
+
+/// YouTube will eine Altersbestätigung
+fn age_restricted(message: &str) -> bool {
+    let m = message.to_lowercase();
+    m.contains("confirm your age") || m.contains("age-restricted") || m.contains("inappropriate for some users")
+}
+
+async fn download_deno(dir: &std::path::Path, target: &std::path::Path) -> Result<(), String> {
+    use sha2::Digest;
+    let http = reqwest::Client::builder().user_agent("Wavely").build().map_err(err)?;
+    let get = |url: String| {
+        let http = http.clone();
+        async move {
+            let response = http.get(&url).send().await.map_err(err)?;
+            if !response.status().is_success() {
+                return Err(format!("GitHub antwortete mit {}", response.status()));
+            }
+            response.bytes().await.map_err(err)
+        }
+    };
+    let (zip, sum) = tokio::try_join!(get(DENO_ZIP.to_string()), get(format!("{DENO_ZIP}.sha256sum")))?;
+    // Prüfsummen-Datei: erste 64-stellige Hex-Zahl darin
+    let sum = String::from_utf8_lossy(&sum);
+    let expected = sum
+        .split(|c: char| !c.is_ascii_hexdigit())
+        .find(|w| w.len() == 64)
+        .ok_or("Prüfsumme fehlt")?
+        .to_lowercase();
+    let actual: String = sha2::Sha256::digest(&zip).iter().map(|b| format!("{b:02x}")).collect();
+    if actual != expected {
+        return Err("Prüfsumme stimmt nicht".into());
+    }
+    let archive = dir.join("deno.zip");
+    std::fs::write(&archive, &zip).map_err(err)?;
+    // Windows bringt tar mit, das auch ZIP entpackt
+    let mut tar = Command::new("tar");
+    tar.arg("-xf").arg(&archive).arg("-C").arg(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    tar.creation_flags(CREATE_NO_WINDOW);
+    let ok = tar.status().await.is_ok_and(|s| s.success());
+    let exe = dir.join("deno.exe");
+    if !ok || !exe.exists() {
+        return Err("Entpacken fehlgeschlagen".into());
+    }
+    std::fs::rename(&exe, target).map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_age_restriction() {
+        assert!(age_restricted("yt-dlp: ERROR: [youtube] 0NSFaermimM: Sign in to confirm your age. This video may be inappropriate for some users."));
+        assert!(!age_restricted("yt-dlp: ERROR: [youtube] x: Video unavailable"));
+    }
+
+    /// Ab-18-Song mit Anmeldung (Netz + Anmeldung in Wavely nötig):
+    /// cargo test -- --ignored age_restricted_stream
+    #[test]
+    #[ignore]
+    fn age_restricted_stream() {
+        let data = PathBuf::from(std::env::var("APPDATA").unwrap()).join("com.wavely.native");
+        let dir = std::env::temp_dir().join("wavely-test-age");
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("yt-dlp.exe");
+        std::fs::copy(data.join("bin/yt-dlp.exe"), &exe).unwrap();
+        let cookies = dir.join("cookies.txt");
+        std::fs::copy(data.join("ytm/cookies.txt"), &cookies).unwrap();
+        let ytdlp = YtDlp { path: exe, quality: Default::default(), premium_failed: Default::default(), deno_lock: Default::default() };
+        ytdlp.set_quality(Quality::High, Quality::High, Some(cookies));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let info = rt.block_on(ytdlp.audio("0NSFaermimM"));
+        let info = info.unwrap();
+        let status = rt
+            .block_on(reqwest::Client::new().get(&info.url).header("Range", "bytes=0-1023").send())
+            .unwrap()
+            .status();
+        println!("{} {} Bytes, erster Abschnitt: {status}", info.mime, info.size);
+        assert!(status.is_success());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

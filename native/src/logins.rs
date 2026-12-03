@@ -179,6 +179,8 @@ impl App {
             // Nur die Anmeldung in Wavely entfernen, das Browserprofil bleibt (siehe oben)
             let _ = crate::services::ytm::ytm_logout(&app.ytm).await;
             app.yt_logged_in.store(false, Ordering::Relaxed);
+            // Cookie-Datei für yt-dlp entfernen
+            app.apply_quality();
             app.liked.lock().unwrap().clear();
             app.ui(|ui| {
                 use slint::ComponentHandle;
