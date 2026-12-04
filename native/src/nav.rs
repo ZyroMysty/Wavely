@@ -280,6 +280,11 @@ impl App {
         let app = self.clone();
         self.ui(move |ui| {
             let page = ui.global::<Page>();
+            // Weich einblenden: neue Seite oder fertig geladen (nicht bei kleinen Aktualisierungen)
+            let fresh = app.scroll.lock().unwrap().key != key || (page.get_loading() && !loading);
+            if fresh {
+                page.set_transition(page.get_transition().wrapping_add(1));
+            }
             page.set_can_go_back(can_go_back);
             page.set_loading(loading);
             // Andere Seite: oben anfangen bzw. gemerkte Position wiederherstellen. Dieselbe Seite

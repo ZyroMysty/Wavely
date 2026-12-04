@@ -124,6 +124,43 @@ impl Playlists {
         added
     }
 
+    /// Songs an Stelle `at` einfügen (Ziehen); Doppelte werden übersprungen
+    pub fn insert(&mut self, id: &str, at: usize, tracks: Vec<Track>) -> usize {
+        let Some(p) = self.list.iter_mut().find(|p| p.id == id) else { return 0 };
+        let mut existing: std::collections::HashSet<String> =
+            p.items.iter().map(|i| format!("{}:{}", i.track.source, i.track.id)).collect();
+        let now = now_ms();
+        let mut at = at.min(p.items.len());
+        let mut added = 0;
+        for track in tracks {
+            if existing.insert(format!("{}:{}", track.source, track.id)) {
+                p.items.insert(at, Item { id: new_id(), added_at: now, track: slim(track) });
+                at += 1;
+                added += 1;
+            }
+        }
+        if added > 0 {
+            p.updated_at = now;
+        }
+        added
+    }
+
+    /// Eintrag verschieben: von `from` in die Lücke `gap` (0 = ganz oben, len = ganz unten)
+    pub fn move_item(&mut self, id: &str, from: usize, gap: usize) -> bool {
+        let Some(p) = self.list.iter_mut().find(|p| p.id == id) else { return false };
+        if from >= p.items.len() {
+            return false;
+        }
+        let to = if gap > from { gap - 1 } else { gap }.min(p.items.len() - 1);
+        if to == from {
+            return false;
+        }
+        let item = p.items.remove(from);
+        p.items.insert(to, item);
+        p.updated_at = now_ms();
+        true
+    }
+
     pub fn remove_item(&mut self, id: &str, index: usize) {
         if let Some(p) = self.list.iter_mut().find(|p| p.id == id) {
             if index < p.items.len() {
@@ -177,4 +214,38 @@ impl Playlists {
 /// Nur die Felder speichern, die zum Abspielen und Anzeigen nötig sind
 fn slim(track: Track) -> Track {
     track
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(id: &str) -> Track {
+        Track { source: "local".into(), id: id.into(), title: id.into(), ..Default::default() }
+    }
+
+    fn ids(p: &Playlists, id: &str) -> Vec<String> {
+        p.get(id).unwrap().items.iter().map(|i| i.track.id.clone()).collect()
+    }
+
+    #[test]
+    fn move_and_insert() {
+        let mut p = Playlists::default();
+        let id = p.create("Test", vec![track("a"), track("b"), track("c"), track("d")]);
+        // a nach unten hinter c (Lücke 3)
+        assert!(p.move_item(&id, 0, 3));
+        assert_eq!(ids(&p, &id), ["b", "c", "a", "d"]);
+        // d ganz nach oben
+        assert!(p.move_item(&id, 3, 0));
+        assert_eq!(ids(&p, &id), ["d", "b", "c", "a"]);
+        // gleiche Stelle: nichts
+        assert!(!p.move_item(&id, 1, 1));
+        assert!(!p.move_item(&id, 1, 2));
+        // ganz ans Ende
+        assert!(p.move_item(&id, 0, 4));
+        assert_eq!(ids(&p, &id), ["b", "c", "a", "d"]);
+        // Einfügen an Stelle 1, Doppelte übersprungen
+        assert_eq!(p.insert(&id, 1, vec![track("x"), track("a"), track("y")]), 2);
+        assert_eq!(ids(&p, &id), ["b", "x", "y", "c", "a", "d"]);
+    }
 }

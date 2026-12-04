@@ -240,7 +240,7 @@ pub fn playlist_page(app: &Arc<App>, id: &str) -> PageData {
         ("delete-playlist", "Löschen", icon::TRASH),
     ]);
     if n == 0 {
-        p.message("Noch leer – füge Songs über das Menü (Rechtsklick) hinzu.");
+        p.message("Noch leer – zieh Songs hierher oder füge sie über das Menü (Rechtsklick) hinzu.");
     }
     p.tracks(playlist.items.iter().map(|i| i.track.clone()));
     p.spacer();

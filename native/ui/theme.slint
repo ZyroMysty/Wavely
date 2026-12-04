@@ -15,6 +15,16 @@ export global Theme {
 
     out property <length> radius: 10px;
 
+    // Animationen (Einstellung „Animationen“). Kurz halten: Slint zeichnet ohne Grafikkarte,
+    // jede laufende Animation kostet Rechenzeit. Nichts darf dauerhaft laufen.
+    in-out property <bool> motion: true;
+    // Hover, Farben
+    out property <duration> fast: motion ? 120ms : 0ms;
+    // Menüs, Einblenden, Verschieben
+    out property <duration> normal: motion ? 180ms : 0ms;
+    // Seitenwechsel, Seitenfelder
+    out property <duration> slow: motion ? 240ms : 0ms;
+
     // Akzentfarben zur Auswahl (gleiche Reihenfolge wie settings.rs)
     out property <[color]> accents: [#ff4f7b, #8b5cf6, #3b82f6, #14b8a6, #22c55e, #eab308, #f97316, #ef4444];
     out property <length> font-size: 14px;

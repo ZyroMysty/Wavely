@@ -5,6 +5,7 @@ import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { IconButton, PillButton, Slider } from "controls.slint";
 import { ListView } from "std-widgets.slint";
+import { Drag } from "drag.slint";
 
 export struct TrackRow {
     id: string,
@@ -50,19 +51,20 @@ export component TrackLine inherits Rectangle {
     in property <int> number;
     in property <bool> current;
     in property <bool> show-album: true;
-    // Mit gedrückter Maus nach oben/unten ziehen (Warteschlange)
-    in property <bool> draggable;
+    // Mit gedrückter Maus ziehen (in die Warteschlange, auf Playlists …): Herkunft und Zeile
+    in property <bool> draggable: true;
+    in property <string> drag-source: "page";
+    in property <int> drag-index: -1;
     callback play();
     // Position (im Fenster) für das Menü
     callback menu(length, length);
-    // Ziehen: senkrechter Abstand zum Startpunkt; `drag-end` beim Loslassen
-    callback drag-move(length);
-    callback drag-end(length);
+    property <length> press-x;
     property <length> press-y;
     property <bool> dragging;
     height: 56px;
     border-radius: 8px;
-    background: touch.has-hover || dragging ? Theme.surface-2 : transparent;
+    background: touch.has-hover && !Drag.active ? Theme.surface-2 : Theme.surface-2.with-alpha(0);
+    animate background { duration: Theme.fast; }
     touch := TouchArea {
         mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.default;
         double-clicked => {
@@ -73,21 +75,27 @@ export component TrackLine inherits Rectangle {
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
             if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.press-x = self.mouse-x;
                 root.press-y = self.mouse-y;
                 root.dragging = false;
             }
             if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left && root.dragging) {
                 root.dragging = false;
-                root.drag-end(self.mouse-y - root.press-y);
+                Drag.finish();
+            }
+            if (e.kind == PointerEventKind.cancel && root.dragging) {
+                root.dragging = false;
+                Drag.cancel();
             }
         }
         moved => {
-            if (self.pressed && root.draggable) {
-                if (!root.dragging && abs(self.mouse-y - root.press-y) > 6px) {
+            if (self.pressed && root.draggable && root.drag-index >= 0) {
+                if (!root.dragging && (abs(self.mouse-y - root.press-y) > 6px || abs(self.mouse-x - root.press-x) > 6px)) {
                     root.dragging = true;
+                    Drag.begin(root.drag-source, root.drag-index, track.title, track.artist, track.cover, track.has-cover);
                 }
                 if (root.dragging) {
-                    root.drag-move(self.mouse-y - root.press-y);
+                    Drag.move-to(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 }
             }
         }
@@ -200,9 +208,13 @@ export component TrackLine inherits Rectangle {
 // Kachel (Playlist, Album, Künstler)
 component CardView inherits Rectangle {
     in property <Card> card;
+    // Einblenden beim Seitenwechsel (0 → 1), schon pro Kachel versetzt
+    in property <float> appear: 1;
     callback open();
     border-radius: Theme.radius;
-    background: touch.has-hover ? Theme.surface-2 : transparent;
+    background: touch.has-hover ? Theme.surface-2 : Theme.surface-2.with-alpha(0);
+    animate background { duration: Theme.fast; }
+    opacity: appear;
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => {
@@ -214,19 +226,31 @@ component CardView inherits Rectangle {
         spacing: 4px;
         Rectangle {
             height: self.width;
-            border-radius: card.round ? self.width / 2 : 8px;
-            background: Theme.surface-2;
-            clip: true;
-            if card.has-cover: Image {
+            Rectangle {
+                // Beim Darüberfahren hebt sich das Bild leicht an
+                y: touch.has-hover ? -3px : 0px;
+                animate y { duration: Theme.fast; easing: ease-out; }
                 width: parent.width;
                 height: parent.height;
-                source: card.cover;
-                image-fit: cover;
-            }
-            if !card.has-cover: Icon {
-                path: Icons.music;
-                size: 40px;
-                color: Theme.text-dim;
+                border-radius: card.round ? self.width / 2 : 8px;
+                background: Theme.surface-2;
+                drop-shadow-blur: touch.has-hover ? 16px : 0px;
+                drop-shadow-color: #00000060;
+                Rectangle {
+                    border-radius: parent.border-radius;
+                    clip: true;
+                    if card.has-cover: Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: card.cover;
+                        image-fit: cover;
+                    }
+                    if !card.has-cover: Icon {
+                        path: Icons.music;
+                        size: 40px;
+                        color: Theme.text-dim;
+                    }
+                }
             }
         }
         Rectangle { height: 4px; }
@@ -250,6 +274,7 @@ component CardView inherits Rectangle {
 // Kachel-Raster mit automatischem Umbruch
 component CardGrid inherits Rectangle {
     in property <[Card]> cards;
+    in property <float> appear: 1;
     callback open(int);
     property <int> columns: max(1, floor((self.width + 0px) / 182px));
     property <length> cell-width: self.width / columns;
@@ -257,10 +282,12 @@ component CardGrid inherits Rectangle {
     height: ceil(cards.length / columns) * cell-height;
     for card[i] in cards: CardView {
         x: mod(i, columns) * cell-width;
-        y: floor(i / columns) * cell-height;
+        y: floor(i / columns) * cell-height + (1 - self.appear) * 10px;
         width: cell-width - 4px;
         height: cell-height - 4px;
         card: card;
+        // Kacheln nacheinander einblenden (links oben zuerst)
+        appear: max(0, min(1, (root.appear - (mod(i, columns) + floor(i / columns)) * 0.07) / 0.6));
         open => {
             root.open(i);
         }
@@ -277,6 +304,8 @@ export global Page {
     // Scrollposition der Seitenliste (≤ 0). Alle Seiten teilen sich eine Liste; Rust setzt sie
     // beim Seitenwechsel zurück bzw. stellt sie beim Zurückgehen wieder her (nav.rs).
     in-out property <length> scroll-y;
+    // Zählt bei jedem Seitenwechsel hoch (nav.rs) → Seite blendet weich ein
+    in property <int> transition;
     callback back();
     // Knopf „Neu laden“ oben rechts
     callback refresh();
@@ -336,8 +365,29 @@ export component PageView inherits Rectangle {
     property <string> login-mode: "login";
     // Wavely-Konto: Löschen bestätigen
     property <bool> account-confirm;
+    // Seitenwechsel: läuft animiert zum neuen Zählerstand; `appear` geht dabei von 0 auf 1
+    property <float> phase: Page.transition;
+    animate phase { duration: Theme.slow; easing: ease-out; }
+    // Neu erzeugte Ansicht (z. B. Wechsel zu YouTube oder den Einstellungen) blendet auch ein
+    property <float> born: 0;
+    init => { self.born = 1; }
+    animate born { duration: Theme.slow; easing: ease-out; }
+    property <float> appear: min(born, max(0, min(1, 1 - (Page.transition - phase))));
+    // Ziehen auf eine Wavely-Playlist (eigene Seite): Einfügelinie zwischen den Songs
+    property <bool> drop-page: Drag.active && reorder && Drag.accepts("page")
+        && Drag.inside(list.absolute-position.x, list.absolute-position.y, list.width, list.height);
+    // Seite ist eine Wavely-Playlist (Songs lassen sich hierher ziehen und umsortieren)
+    in property <bool> reorder;
+    changed drop-page => { Drag.hover("page", "", drop-page); }
+    // Lokale Musik offen: Ordner aus dem Explorer auf die Seite ziehen
+    in property <bool> local-drop;
+    property <bool> drop-local: Drag.files && local-drop && Drag.accepts("local")
+        && Drag.inside(list.absolute-position.x, list.absolute-position.y, list.width, list.height);
+    changed drop-local => { Drag.hover("local", "Lokale Musik", drop-local); }
 
-    ListView {
+    list := ListView {
+        opacity: root.appear;
+        y: (1 - root.appear) * 10px;
         content-y <=> Page.scroll-y;
         for row[ri] in Page.rows: Rectangle {
             // Höhe je nach Art der Zeile
@@ -459,13 +509,14 @@ export component PageView inherits Rectangle {
                             height: 24px;
                             border-radius: 12px;
                             background: row.number == 1 ? Theme.accent : Theme.hover;
+                            animate background { duration: Theme.fast; }
                             Rectangle {
                                 x: row.number == 1 ? parent.width - self.width - 3px : 3px;
                                 width: 18px;
                                 height: 18px;
                                 border-radius: 9px;
                                 background: #fff;
-                                animate x { duration: 120ms; }
+                                animate x { duration: Theme.fast; easing: ease-out; }
                             }
                             TouchArea {
                                 mouse-cursor: pointer;
@@ -483,7 +534,8 @@ export component PageView inherits Rectangle {
                                 spacing: 2px;
                                 for opt[oi] in row.cards: Rectangle {
                                     border-radius: 14px;
-                                    background: oi == row.number ? Theme.accent : otouch.has-hover ? Theme.hover : transparent;
+                                    background: oi == row.number ? Theme.accent : otouch.has-hover ? Theme.hover : Theme.hover.with-alpha(0);
+                                    animate background { duration: Theme.fast; }
                                     min-width: otext.preferred-width + 24px;
                                     otext := Text {
                                         text: opt.title;
@@ -618,6 +670,7 @@ export component PageView inherits Rectangle {
                             width: min(sel-text.preferred-width + 48px, 320px);
                             border-radius: 8px;
                             background: sel-touch.has-hover ? Theme.hover : Theme.surface-2;
+                            animate background { duration: Theme.fast; }
                             sel-text := Text {
                                 x: 12px;
                                 width: parent.width - 40px;
@@ -1041,12 +1094,25 @@ export component PageView inherits Rectangle {
                 }
             }
 
+            // Ziehen über diese Songzeile: Einfügestelle darüber oder darunter melden
+            property <int> drop-slot: row.kind == "track" && root.drop-page && Drag.target == "page"
+                && Drag.y >= self.absolute-position.y && Drag.y < self.absolute-position.y + self.height
+                ? (Drag.y < self.absolute-position.y + self.height / 2 ? ri * 2 : ri * 2 + 1) : -1;
+            changed drop-slot => {
+                if (self.drop-slot >= 0) {
+                    Drag.at = self.drop-slot;
+                    Drag.line-y = self.absolute-position.y + (Math.mod(self.drop-slot, 2) == 1 ? self.height : 0px);
+                }
+            }
             if row.kind == "track": HorizontalLayout {
                 padding-left: root.side-padding - 12px;
                 padding-right: root.side-padding - 12px;
                 TrackLine {
                     track: row.track;
                     number: row.number + 1;
+                    drag-index: ri;
+                    // Gezogener Song bleibt als blasse Stelle stehen
+                    opacity: Drag.active && Drag.source == "page" && Drag.from == ri ? 0.35 : 1;
                     current: row.track.id == Page.current-id;
                     play => {
                         Page.play(ri);
@@ -1058,6 +1124,7 @@ export component PageView inherits Rectangle {
             }
 
             grid := CardGrid {
+                appear: root.appear;
                 visible: row.kind == "cards";
                 x: root.side-padding - 12px;
                 width: parent.width - 2 * root.side-padding + 24px;
@@ -1066,6 +1133,41 @@ export component PageView inherits Rectangle {
                     Page.card(ri, ci);
                 }
             }
+        }
+    }
+
+    // Ordner auf die Lokale Musik ziehen: ganze Seite als Ziel umrahmen
+    if root.drop-local && Drag.target == "local": Rectangle {
+        x: root.side-padding - 16px;
+        y: 8px;
+        width: root.width - 2 * root.side-padding + 32px;
+        height: root.height - 16px;
+        border-radius: Theme.radius;
+        border-width: 2px;
+        border-color: Theme.accent;
+        background: Theme.accent-soft;
+        Text {
+            text: Drag.file-folder ? "Ordner loslassen, um ihn zur Lokalen Musik hinzuzufügen" : "Dateien loslassen, um sie zur Warteschlange hinzuzufügen";
+            color: Theme.accent;
+            font-size: 16px;
+            font-weight: 600;
+        }
+    }
+    // Einfügelinie (rutscht weich zur neuen Stelle)
+    if root.drop-page && Drag.target == "page" && Drag.at >= 0: Rectangle {
+        x: root.side-padding - 14px;
+        y: Drag.line-y - root.absolute-position.y - 1px;
+        animate y { duration: Theme.fast; easing: ease-out; }
+        width: root.width - 2 * root.side-padding + 28px;
+        height: 2px;
+        background: Theme.accent;
+        Rectangle {
+            x: -4px;
+            y: -3px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.accent;
         }
     }
 }

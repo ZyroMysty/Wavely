@@ -12,19 +12,36 @@ export component IconButton inherits Rectangle {
     in property <bool> enabled: true;
     in property <string> tooltip;
     in property <bool> filled;
+    // Ändert sich dieser Wert, „hüpft“ das Symbol kurz (Herz beim Liken, Play/Pause)
+    in property <string> pop-key;
+    // Ablageziel beim Ziehen hervorheben
+    in property <bool> highlight;
     out property <bool> has-hover: touch.has-hover;
     callback clicked;
+
+    // Hüpfen: zählt bei jeder Änderung um 1 hoch und läuft animiert dorthin; der Nachkommateil
+    // ist der Fortschritt (0 = Ruhe). Danach steht alles still, nichts läuft weiter.
+    property <float> pops;
+    property <float> pop-phase: pops;
+    animate pop-phase { duration: Theme.slow; easing: ease-out; }
+    changed pop-key => { pops += 1; }
+    property <float> bump: Math.sin(Math.mod(pop-phase, 1) * 180deg);
 
     width: size;
     height: size;
     border-radius: size / 2;
-    background: filled ? Theme.text : transparent;
+    background: filled ? (touch.has-hover && enabled ? Theme.text.mix(Theme.accent, 0.85) : Theme.text)
+        : highlight ? Theme.accent-soft
+        : touch.has-hover && enabled ? Theme.hover.with-alpha(0.7) : Theme.hover.with-alpha(0);
+    animate background { duration: Theme.fast; }
     opacity: enabled ? 1 : 0.4;
+    animate opacity { duration: Theme.fast; }
 
     Icon {
         path: icon;
-        size: icon-size;
-        color: filled ? Theme.bg : on ? Theme.accent : touch.has-hover && enabled ? Theme.text : Theme.text-dim;
+        size: (touch.pressed && enabled ? icon-size - 2px : icon-size) * (1 + 0.3 * bump);
+        color: filled ? Theme.bg : on || highlight ? Theme.accent : touch.has-hover && enabled ? Theme.text : Theme.text-dim;
+        animate color { duration: Theme.fast; }
     }
 
     touch := TouchArea {
@@ -46,11 +63,13 @@ export component SquareButton inherits Rectangle {
     width: size;
     height: size;
     border-radius: 6px;
-    background: touch.has-hover ? Theme.hover : transparent;
+    background: touch.has-hover ? Theme.hover : Theme.hover.with-alpha(0);
+    animate background { duration: Theme.fast; }
     Icon {
         path: icon;
         size: icon-size;
         color: touch.has-hover ? Theme.text : Theme.text-dim;
+        animate color { duration: Theme.fast; }
     }
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -68,6 +87,9 @@ export component PillButton inherits Rectangle {
     height: 38px;
     border-radius: 19px;
     background: primary ? (touch.has-hover ? Theme.accent.brighter(0.1) : Theme.accent) : (touch.has-hover ? Theme.hover : Theme.surface-2);
+    animate background { duration: Theme.fast; }
+    opacity: touch.pressed ? 0.85 : 1;
+    animate opacity { duration: Theme.fast; }
     HorizontalLayout {
         padding-left: 18px;
         padding-right: 18px;
@@ -120,6 +142,7 @@ export component Slider inherits Rectangle {
             height: parent.height;
             border-radius: 2px;
             background: touch.has-hover || touch.pressed ? Theme.accent : Theme.text;
+            animate background { duration: Theme.fast; }
         }
     }
     if (touch.has-hover || touch.pressed) && enabled: Rectangle {

@@ -5,8 +5,9 @@ import { Icon, Icons } from "icons.slint";
 import { IconButton, SquareButton, PillButton, Slider, SearchField } from "controls.slint";
 import { ListView } from "std-widgets.slint";
 import { Page, PageView, PageRow, TrackRow, TrackLine, Card } from "page.slint";
+import { Drag, DragCard } from "drag.slint";
 
-export { Theme, Page, PageRow, TrackRow, Card }
+export { Theme, Page, PageRow, TrackRow, Card, Drag }
 
 export struct NavItem {
     id: string,
@@ -131,9 +132,6 @@ export global YouTube {
 
 export global Queue {
     in property <[TrackRow]> tracks;
-    // Ziehen zum Umsortieren: gezogene Zeile und Ziel (-1: kein Ziehen)
-    in-out property <int> drag-from: -1;
-    in-out property <int> drag-to: -1;
     callback jump(int);
     callback menu(int, length, length);
     // Song von Stelle 1 an Stelle 2 verschieben
@@ -234,6 +232,8 @@ component Logo inherits Image {
 
 component Sidebar inherits Rectangle {
     width: Nav.collapsed ? 64px : 240px;
+    animate width { duration: Theme.slow; easing: ease-out; }
+    clip: true;
     background: Theme.surface;
 
     Rectangle {
@@ -290,7 +290,14 @@ component Sidebar inherits Rectangle {
                 height: Nav.shown(item.id) ? 38px : 0px;
                 border-radius: 8px;
                 property <bool> active: Nav.view == item.id;
-                background: active ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+                // Dateien aus dem Explorer auf „Lokale Musik“ ziehen
+                property <bool> drop-over: item.id == "local" && Drag.files && Drag.accepts("local")
+                    && Drag.inside(self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                changed drop-over => { Drag.hover("local", item.label, self.drop-over); }
+                background: drop-over ? Theme.accent-soft : active ? Theme.accent-soft : touch.has-hover ? Theme.hover : Theme.hover.with-alpha(0);
+                animate background { duration: Theme.fast; }
+                border-width: drop-over ? 1px : 0px;
+                border-color: Theme.accent;
                 HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 10px;
@@ -300,12 +307,14 @@ component Sidebar inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                         path: item.icon;
                         size: 18px;
-                        color: active ? Theme.accent : touch.has-hover ? Theme.text : Theme.text-dim;
+                        color: active || drop-over ? Theme.accent : touch.has-hover ? Theme.text : Theme.text-dim;
+                        animate color { duration: Theme.fast; }
                     }
                     if !Nav.collapsed: Text {
                         text: item.label;
                         vertical-alignment: center;
-                        color: active ? Theme.accent : touch.has-hover ? Theme.text : Theme.text-dim;
+                        color: active || drop-over ? Theme.accent : touch.has-hover ? Theme.text : Theme.text-dim;
+                        animate color { duration: Theme.fast; }
                     }
                 }
                 touch := TouchArea {
@@ -325,11 +334,13 @@ component Sidebar inherits Rectangle {
                 padding-right: 8px;
                 padding-bottom: 6px;
                 Text {
-                    text: "PLAYLISTS";
+                    // Beim Ziehen eines Songs: Hinweis, dass Playlists Ziele sind
+                    text: Drag.active || Drag.files ? "AUF PLAYLIST ZIEHEN" : "PLAYLISTS";
                     font-size: 12px;
                     font-weight: 600;
                     letter-spacing: 0.7px;
-                    color: Theme.text-dim;
+                    color: Drag.active || Drag.files ? Theme.accent : Theme.text-dim;
+                    animate color { duration: Theme.fast; }
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
@@ -344,7 +355,7 @@ component Sidebar inherits Rectangle {
                 color: Theme.text-dim;
                 wrap: word-wrap;
             }
-            Flickable {
+            pflick := Flickable {
                 vertical-stretch: 1;
                 content-height: plist.preferred-height;
                 plist := VerticalLayout {
@@ -353,7 +364,16 @@ component Sidebar inherits Rectangle {
                         height: 34px;
                         border-radius: 8px;
                         property <bool> active: Nav.view == "playlist" && Nav.current-playlist == playlist.id;
-                        background: active ? Theme.accent-soft : ptouch.has-hover ? Theme.hover : transparent;
+                        // Ablageziel: Song oder Dateien auf diese Playlist ziehen
+                        property <bool> drop-over: Drag.accepts("playlist")
+                            && !(Drag.active && Drag.source == "page" && active)
+                            && Drag.inside(pflick.absolute-position.x, pflick.absolute-position.y, pflick.width, pflick.height)
+                            && Drag.inside(self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                        changed drop-over => { Drag.hover("playlist:" + playlist.id, playlist.label, self.drop-over); }
+                        background: drop-over ? Theme.accent-soft : active ? Theme.accent-soft : ptouch.has-hover ? Theme.hover : Theme.hover.with-alpha(0);
+                        animate background { duration: Theme.fast; }
+                        border-width: drop-over ? 1px : 0px;
+                        border-color: Theme.accent;
                         HorizontalLayout {
                             padding-left: 10px;
                             padding-right: 8px;
@@ -361,16 +381,24 @@ component Sidebar inherits Rectangle {
                             Text {
                                 horizontal-stretch: 1;
                                 text: playlist.label;
-                                color: active ? Theme.accent : Theme.text;
+                                color: active || drop-over ? Theme.accent : Theme.text;
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
                             Text {
                                 text: Nav.playlist-counts[i];
-                                color: Theme.text-dim;
+                                color: drop-over ? Theme.accent.with-alpha(0) : Theme.text-dim;
                                 font-size: 12px;
                                 vertical-alignment: center;
                             }
+                        }
+                        // „+“ an der Stelle der Anzahl, solange etwas darüber schwebt
+                        Icon {
+                            x: parent.width - self.width - 8px;
+                            path: Icons.plus;
+                            size: 16px;
+                            color: drop-over ? Theme.accent : Theme.accent.with-alpha(0);
+                            animate color { duration: Theme.fast; }
                         }
                         ptouch := TouchArea {
                             mouse-cursor: pointer;
@@ -388,7 +416,8 @@ component Sidebar inherits Rectangle {
                 height: 38px;
                 border-radius: 8px;
                 property <bool> active: Nav.view == item.id;
-                background: active ? Theme.accent-soft : touch2.has-hover ? Theme.hover : transparent;
+                background: active ? Theme.accent-soft : touch2.has-hover ? Theme.hover : Theme.hover.with-alpha(0);
+                animate background { duration: Theme.fast; }
                 HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 10px;
@@ -506,6 +535,8 @@ component YouTubeView inherits Rectangle {
         }
         PageView {
             vertical-stretch: 1;
+            reorder: Nav.view == "playlist";
+            local-drop: Nav.view == "local";
         }
     }
 }
@@ -527,6 +558,8 @@ component GenericView inherits Rectangle {
         }
         PageView {
             vertical-stretch: 1;
+            reorder: Nav.view == "playlist";
+            local-drop: Nav.view == "local";
         }
     }
     // „Neu laden“ oben rechts über der Seite (neben der großen Überschrift)
@@ -545,6 +578,24 @@ component GenericView inherits Rectangle {
 component QueuePanel inherits Rectangle {
     width: 360px;
     background: Theme.surface;
+    property <int> count: Queue.tracks.length;
+    property <length> row-height: 56px;
+    // Ziehen über der Warteschlange: Lücke 0…count, beim Umsortieren die neue Stelle
+    property <bool> drop-over: Drag.accepts("queue")
+        && Drag.inside(self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+    changed drop-over => { Drag.hover("queue", "", self.drop-over); }
+    property <bool> dropping: drop-over && Drag.target == "queue";
+    property <bool> reorder: dropping && Drag.active && Drag.source == "queue";
+    property <int> gap: max(0, min(count, floor((Drag.y - list.absolute-position.y - list.content-y) / row-height + 0.5)));
+    property <int> to: max(0, min(count - 1, Drag.from >= 0 && gap > Drag.from ? gap - 1 : gap));
+    property <int> drop-at: dropping ? gap : -1;
+    changed drop-at => {
+        if (self.drop-at >= 0) {
+            Drag.at = self.drop-at;
+        }
+    }
+    // Stelle des Platzhalters
+    property <int> slot: reorder ? to : gap;
     Rectangle {
         x: 0;
         width: 1px;
@@ -569,33 +620,68 @@ component QueuePanel inherits Rectangle {
                 clicked => { Queue.clear(); }
             }
         }
-        ListView {
+        Rectangle {
             vertical-stretch: 1;
-            for track[i] in Queue.tracks: TrackLine {
-                track: track;
-                number: i + 1;
-                current: i == Player.queue-index;
-                show-album: false;
-                draggable: true;
-                opacity: Queue.drag-from == i ? 0.4 : 1;
-                play => { Queue.jump(i); }
-                menu(x, y) => { Queue.menu(i, x, y); }
-                drag-move(dy) => {
-                    Queue.drag-from = i;
-                    Queue.drag-to = max(0, min(Queue.tracks.length - 1, i + Math.round(dy / self.height)));
-                }
-                drag-end(dy) => {
-                    Queue.drag-from = -1;
-                    Queue.drag-to = -1;
-                    if (Math.round(dy / self.height) != 0) {
-                        Queue.move(i, max(0, min(Queue.tracks.length - 1, i + Math.round(dy / self.height))));
+            // Platzhalter an der Einfügestelle (unter den Zeilen, die zur Seite rutschen)
+            Rectangle {
+                clip: true;
+                if root.dropping: Rectangle {
+                    y: root.slot * root.row-height + list.content-y;
+                    animate y { duration: Theme.normal; easing: ease-out; }
+                    height: root.row-height;
+                    border-radius: 8px;
+                    background: Theme.accent-soft;
+                    border-width: 1px;
+                    border-color: Theme.accent.with-alpha(0.5);
+                    Rectangle {
+                        x: 10px;
+                        y: 0;
+                        width: parent.width - 20px;
+                        height: 2px;
+                        border-radius: 1px;
+                        background: Theme.accent;
+                    }
+                    Text {
+                        text: Drag.files ? "Hier einfügen" : root.reorder ? "Hierher verschieben" : "Hier einfügen";
+                        color: Theme.accent;
+                        font-size: 13px;
                     }
                 }
-                // Einfügelinie: über bzw. unter der Zielzeile
-                if Queue.drag-from >= 0 && Queue.drag-to == i && Queue.drag-to != Queue.drag-from: Rectangle {
-                    y: Queue.drag-to > Queue.drag-from ? parent.height - 2px : 0;
-                    height: 2px;
-                    background: Theme.accent;
+            }
+            list := ListView {
+                for track[i] in Queue.tracks: Rectangle {
+                    height: root.row-height;
+                    // Platz machen für die Einfügestelle
+                    property <length> shift: !root.dropping ? 0px
+                        : root.reorder ? (Drag.from < root.to && i > Drag.from && i <= root.to ? -root.row-height
+                            : root.to < Drag.from && i >= root.to && i < Drag.from ? root.row-height : 0px)
+                        : (i >= root.gap ? root.row-height : 0px);
+                    TrackLine {
+                        y: parent.shift;
+                        animate y { duration: Drag.any ? Theme.normal : 0ms; easing: ease-out; }
+                        track: track;
+                        number: i + 1;
+                        current: i == Player.queue-index;
+                        show-album: false;
+                        drag-source: "queue";
+                        drag-index: i;
+                        // Gezogener Song: über der Warteschlange ersetzt ihn der Platzhalter
+                        opacity: Drag.active && Drag.source == "queue" && Drag.from == i ? (root.reorder ? 0 : 0.35) : 1;
+                        play => { Queue.jump(i); }
+                        menu(x, y) => { Queue.menu(i, x, y); }
+                    }
+                }
+            }
+            // Am oberen/unteren Rand automatisch weiterscrollen (nur während des Ziehens)
+            Timer {
+                interval: 30ms;
+                running: root.dropping && (Drag.y < list.absolute-position.y + 36px || Drag.y > list.absolute-position.y + list.height - 36px);
+                triggered => {
+                    if (Drag.y < list.absolute-position.y + 36px) {
+                        list.content-y = min(0px, list.content-y + 10px);
+                    } else {
+                        list.content-y = max(min(0px, list.visible-height - list.content-height), list.content-y - 10px);
+                    }
                 }
             }
         }
@@ -604,6 +690,8 @@ component QueuePanel inherits Rectangle {
 
 
 component SidePanel inherits Rectangle {
+    // "history" | "lyrics" (bleibt beim Zuklappen stehen, damit der Inhalt mitgleitet)
+    in property <string> kind;
     width: 360px;
     background: Theme.surface;
     Rectangle {
@@ -626,7 +714,7 @@ component SidePanel inherits Rectangle {
             IconButton {
                 icon: Icons.close;
                 icon-size: 18px;
-                clicked => { Nav.toggle-panel(Nav.panel); }
+                clicked => { Nav.toggle-panel(root.kind); }
             }
         }
         if Side.message != "": Text {
@@ -635,7 +723,7 @@ component SidePanel inherits Rectangle {
             wrap: word-wrap;
         }
         // Verlauf
-        if Nav.panel == "history": ListView {
+        if root.kind == "history": ListView {
             vertical-stretch: 1;
             for row[i] in Side.rows: Rectangle {
                 height: row.kind == "heading" ? 40px : 56px;
@@ -650,13 +738,15 @@ component SidePanel inherits Rectangle {
                     track: row.track;
                     number: row.number + 1;
                     show-album: false;
+                    drag-source: "side";
+                    drag-index: i;
                     play => { Side.play(i); }
                     menu(x, y) => { Side.menu(i, x, y); }
                 }
             }
         }
         // Liedtext
-        if Nav.panel == "lyrics" && Side.lyric-lines.length > 0: lyric-view := Flickable {
+        if root.kind == "lyrics" && Side.lyric-lines.length > 0: lyric-view := Flickable {
             vertical-stretch: 1;
             property <length> line-height: 54px;
             content-height: Side.lyric-lines.length * line-height + self.height;
@@ -667,7 +757,7 @@ component SidePanel inherits Rectangle {
                     self.content-y = min(0px, -(self.current * self.line-height) + self.height / 3);
                 }
             }
-            animate content-y { duration: 300ms; easing: ease-out; }
+            animate content-y { duration: Theme.motion ? 300ms : 0ms; easing: ease-out; }
             for line[li] in Side.lyric-lines: Rectangle {
                 y: li * lyric-view.line-height;
                 height: lyric-view.line-height;
@@ -685,6 +775,7 @@ component SidePanel inherits Rectangle {
                     color: !Side.lyric-synced ? Theme.text
                         : li == Side.lyric-current ? Theme.text
                         : li < Side.lyric-current ? Theme.text-dim.with-alpha(0.6) : Theme.text-dim;
+                    animate color { duration: Theme.normal; }
                 }
                 if Side.lyric-synced: TouchArea {
                     mouse-cursor: pointer;
@@ -692,7 +783,7 @@ component SidePanel inherits Rectangle {
                 }
             }
         }
-        if Nav.panel == "lyrics" && Side.lyric-source != "": Text {
+        if root.kind == "lyrics" && Side.lyric-source != "": Text {
             text: Side.lyric-source;
             color: Theme.text-dim;
             font-size: 12px;
@@ -756,6 +847,7 @@ component PlayerBar inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 icon: Player.liked ? Icons.heart : Icons.heart-outline;
                 on: Player.liked;
+                pop-key: Player.liked ? "liked" : "";
                 clicked => { Player.toggle-like(); }
             }
         }
@@ -816,7 +908,13 @@ component PlayerBar inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 icon: Icons.queue;
                 tooltip: "Warteschlange";
-                on: Nav.panel == "queue";
+                // Warteschlange zu: Song/Dateien auf den Knopf ziehen hängt sie hinten an
+                property <bool> drop-over: Nav.panel != "queue" && Drag.accepts("queue-end")
+                    && Drag.inside(self.absolute-position.x - 8px, self.absolute-position.y - 8px, self.width + 16px, self.height + 16px);
+                changed drop-over => { Drag.hover("queue-end", "", self.drop-over); }
+                on: Nav.panel == "queue" || Drag.any;
+                highlight: drop-over;
+                pop-key: drop-over ? "over" : "";
                 clicked => { Nav.toggle-panel("queue"); }
             }
             if !Nav.all-buttons: Rectangle {
@@ -878,6 +976,7 @@ component PlayerBar inherits Rectangle {
                 }
                 IconButton {
                     icon: Player.playing ? Icons.pause : Icons.play;
+                    pop-key: Player.playing ? "playing" : "paused";
                     icon-size: 22px;
                     size: 40px;
                     filled: true;
@@ -960,6 +1059,14 @@ export component AppWindow inherits Window {
     // macht diese fensterfüllende, unsichtbare Fläche „schmutzig“, also zeichnet Slint das ganze
     // Fenster neu und gibt es komplett an Windows weiter. Beide Farben sind voll durchsichtig.
     in property <bool> repaint-flip;
+    // Zuletzt offenes Seitenfeld (bleibt beim Zuklappen sichtbar, bis es hinausgeglitten ist)
+    property <string> panel: Nav.panel;
+    property <string> last-panel: Nav.panel;
+    changed panel => {
+        if (self.panel != "") {
+            self.last-panel = self.panel;
+        }
+    }
     Rectangle {
         background: repaint-flip ? #ffffff00 : #00000000;
     }
@@ -1010,8 +1117,17 @@ export component AppWindow inherits Window {
                 }
                 if Nav.view != "youtube" && Nav.view != "soundcloud" && Nav.view != "spotify" && Nav.view != "settings": GenericView { }
             }
-            if Nav.panel == "queue": QueuePanel { }
-            if Nav.panel == "history" || Nav.panel == "lyrics": SidePanel { }
+            // Seitenfeld gleitet von rechts herein bzw. hinaus
+            panel-box := Rectangle {
+                width: Nav.panel != "" ? 360px : 0px;
+                animate width { duration: Theme.slow; easing: ease-out; }
+                clip: true;
+                if self.width > 0 && root.last-panel == "queue": QueuePanel { x: 0; }
+                if self.width > 0 && (root.last-panel == "history" || root.last-panel == "lyrics"): SidePanel {
+                    x: 0;
+                    kind: root.last-panel;
+                }
+            }
         }
         PlayerBar { }
     }
@@ -1021,11 +1137,12 @@ export component AppWindow inherits Window {
     history-tab := Rectangle {
         width: 14px;
         height: 72px;
-        x: root.width - (Nav.panel != "" ? 360px : 0px) - self.width;
+        x: root.width - panel-box.width - self.width;
         y: (root.height - 88px - self.height) / 2;
         border-top-left-radius: 8px;
         border-bottom-left-radius: 8px;
         background: history-tab-touch.has-hover ? Theme.surface-2 : Theme.surface;
+        animate background { duration: Theme.fast; }
         border-width: 1px;
         border-color: Theme.border;
         Icon {
@@ -1053,8 +1170,13 @@ export component AppWindow inherits Window {
         }
         Rectangle {
             property <length> w: 260px;
+            // Aufklappen: kurz einblenden und ein Stück nachrutschen
+            property <float> appear: 0;
+            init => { self.appear = 1; }
+            animate appear { duration: Theme.normal; easing: ease-out; }
+            opacity: appear;
             x: max(8px, min(Menu.x, root.width - w - 8px));
-            y: max(8px, min(Menu.y, root.height - self.height - 8px));
+            y: max(8px, min(Menu.y, root.height - self.height - 8px)) - (1 - appear) * 8px;
             width: w;
             height: list.preferred-height;
             background: Theme.surface-2;
@@ -1076,7 +1198,8 @@ export component AppWindow inherits Window {
                     Rectangle {
                         height: 36px;
                         border-radius: 6px;
-                        background: item-touch.has-hover ? Theme.hover : transparent;
+                        background: item-touch.has-hover ? Theme.hover : Theme.hover.with-alpha(0);
+                        animate background { duration: Theme.fast; }
                         HorizontalLayout {
                             padding-left: 10px;
                             padding-right: 10px;
@@ -1115,12 +1238,17 @@ export component AppWindow inherits Window {
     // Eingabedialog
     if Dialog.open: Rectangle {
         background: #00000080;
+        // Einblenden: Hintergrund wird dunkler, das Fenster gleitet etwas nach oben
+        property <float> appear: 0;
+        init => { self.appear = 1; }
+        animate appear { duration: Theme.normal; easing: ease-out; }
+        opacity: appear;
         TouchArea {
             clicked => { Dialog.cancel(); }
         }
         Rectangle {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: (parent.height - self.height) / 2 + (1 - parent.appear) * 16px;
             width: 400px;
             height: dlayout.preferred-height;
             background: Theme.surface;
@@ -1175,10 +1303,15 @@ export component AppWindow inherits Window {
     // Update gefunden
     if UpdateNotice.open: Rectangle {
         background: #00000080;
+        // Einblenden: Hintergrund wird dunkler, das Fenster gleitet etwas nach oben
+        property <float> appear: 0;
+        init => { self.appear = 1; }
+        animate appear { duration: Theme.normal; easing: ease-out; }
+        opacity: appear;
         TouchArea { clicked => { UpdateNotice.open = false; } }
         Rectangle {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: (parent.height - self.height) / 2 + (1 - parent.appear) * 16px;
             width: min(480px, parent.width - 80px);
             height: ulayout.preferred-height;
             background: Theme.surface;
@@ -1237,10 +1370,15 @@ export component AppWindow inherits Window {
     // Versionsverlauf
     if Changelog.open: Rectangle {
         background: #00000080;
+        // Einblenden: Hintergrund wird dunkler, das Fenster gleitet etwas nach oben
+        property <float> appear: 0;
+        init => { self.appear = 1; }
+        animate appear { duration: Theme.normal; easing: ease-out; }
+        opacity: appear;
         TouchArea { clicked => { Changelog.open = false; } }
         Rectangle {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: (parent.height - self.height) / 2 + (1 - parent.appear) * 16px;
             width: min(620px, parent.width - 80px);
             height: min(640px, parent.height - 80px);
             background: Theme.surface;
@@ -1287,10 +1425,15 @@ export component AppWindow inherits Window {
     // Farbauswahl
     if ColorPick.open: Rectangle {
         background: #00000080;
+        // Einblenden: Hintergrund wird dunkler, das Fenster gleitet etwas nach oben
+        property <float> appear: 0;
+        init => { self.appear = 1; }
+        animate appear { duration: Theme.normal; easing: ease-out; }
+        opacity: appear;
         TouchArea { clicked => { ColorPick.open = false; } }
         Rectangle {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: (parent.height - self.height) / 2 + (1 - parent.appear) * 16px;
             width: 360px;
             height: clayout.preferred-height;
             background: Theme.surface;
@@ -1389,10 +1532,15 @@ export component AppWindow inherits Window {
     // Feedback
     if Feedback.open: Rectangle {
         background: #00000080;
+        // Einblenden: Hintergrund wird dunkler, das Fenster gleitet etwas nach oben
+        property <float> appear: 0;
+        init => { self.appear = 1; }
+        animate appear { duration: Theme.normal; easing: ease-out; }
+        opacity: appear;
         TouchArea { clicked => { Feedback.open = false; } }
         Rectangle {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: (parent.height - self.height) / 2 + (1 - parent.appear) * 16px;
             width: 480px;
             height: flayout.preferred-height;
             background: Theme.surface;
@@ -1494,9 +1642,12 @@ export component AppWindow inherits Window {
     }
 
     // Meldung
-    if Toast.visible: Rectangle {
+    Rectangle {
+        opacity: Toast.visible ? 1 : 0;
+        animate opacity { duration: Theme.normal; easing: ease-out; }
+        visible: self.opacity > 0;
         x: (root.width - self.width) / 2;
-        y: root.height - 88px - self.height - 16px;
+        y: root.height - 88px - self.height - 16px + (1 - self.opacity) * 12px;
         width: min(toast-text.preferred-width + 36px, root.width - 40px);
         height: toast-text.preferred-height + 20px;
         border-radius: 10px;
@@ -1513,5 +1664,26 @@ export component AppWindow inherits Window {
             wrap: word-wrap;
             vertical-alignment: center;
         }
+    }
+
+    // Ziehen: Hat die gezogene Zeile die Maus verloren (z. B. aus der Liste gescrollt), kommen
+    // Bewegung und Loslassen hier an
+    if Drag.active: TouchArea {
+        mouse-cursor: grabbing;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.move) {
+                Drag.move-to(self.mouse-x, self.mouse-y);
+            }
+            if (e.kind == PointerEventKind.up) {
+                Drag.finish();
+            }
+            if (e.kind == PointerEventKind.cancel) {
+                Drag.cancel();
+            }
+        }
+    }
+    DragCard {
+        area-width: root.width;
+        area-height: root.height;
     }
 }
