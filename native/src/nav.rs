@@ -19,6 +19,8 @@ pub enum PageKind {
     Recap,
     Offline,
     OfflineCollection(String),
+    /// Tagesmix der Startseite (Index, siehe home.rs)
+    HomeMix(usize),
     /// Noch nicht nachgebaute Ansicht
     Placeholder(&'static str),
 }
@@ -199,6 +201,10 @@ impl App {
                 let data = wavely::home_page(self);
                 self.set_page(data, back, false);
             }
+            PageKind::HomeMix(index) => {
+                let data = crate::home::mix_page(self, index);
+                self.set_page(data, back, false);
+            }
             PageKind::Offline => {
                 let data = crate::offline::page(self);
                 self.set_page(data, back, false);
@@ -352,6 +358,7 @@ impl App {
         let (tracks, index) = self.page.lock().unwrap().section_tracks(row);
         if !tracks.is_empty() {
             self.play_list(tracks, index);
+            self.remember_page_context();
         }
     }
 
@@ -371,6 +378,7 @@ impl App {
                 let tracks = self.page.lock().unwrap().tracks.clone();
                 if index < tracks.len() {
                     self.play_list(tracks, index);
+                    self.remember_page_context();
                 }
             }
             Some(pages::Target::Action(id)) => self.page_action(&id),
@@ -384,6 +392,7 @@ impl App {
             || self.offline_action(action)
             || self.service_action(action)
             || self.recap_action(action)
+            || self.home_action(action)
         {
             return;
         }
@@ -396,6 +405,7 @@ impl App {
                 }
                 let start = if shuffle { rand::random_range(0..tracks.len()) } else { 0 };
                 self.play_list(tracks, start);
+                self.remember_page_context();
             }
             "all-songs" => {
                 if let Some(PageKind::Yt(youtube::YtPage::Artist { id, .. })) = self.current_page() {
@@ -427,7 +437,9 @@ impl App {
                 // Startseite: Mix zu einem Künstler (Index des Start-Songs)
                 if let Some(i) = other.strip_prefix("mix:").and_then(|i| i.parse::<usize>().ok()) {
                     if let Some(seed) = tracks.get(i).cloned() {
-                        self.start_radio(seed);
+                        // Name der Kachel („… Mix“) für „Weiterhören“
+                        let title = self.page.lock().unwrap().rows.iter().flat_map(|r| r.cards.iter()).find(|c| matches!(&c.target, pages::Target::Action(a) if a == other)).map(|c| c.title.clone());
+                        self.start_radio_named(seed, title);
                     }
                 }
             }

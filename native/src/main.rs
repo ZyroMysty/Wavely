@@ -5,6 +5,7 @@ mod account;
 mod audio;
 mod covers;
 mod errorlog;
+mod home;
 mod host;
 mod icon;
 mod keys;
@@ -152,6 +153,8 @@ pub struct App {
     pub listening: Mutex<Option<Listening>>,
     /// Zeitpunkt der letzten Sicherung der Warteschlange
     pub last_resume_save: Mutex<std::time::Instant>,
+    /// Startseite: Weiterhören, Tagesmixe, Neuerscheinungen (siehe home.rs)
+    pub home: home::HomeState,
 }
 
 /// Gerade gehörter Song: nur zusammenhängend gehörte Zeit zählt (wie stats.svelte.js)
@@ -378,6 +381,8 @@ impl App {
     }
 
     pub fn play_list(self: &Arc<Self>, tracks: Vec<Track>, index: usize) {
+        // Neue Warteschlange: gehört erst zu einem Kontext, wenn der Aufrufer ihn merkt (home.rs)
+        *self.home.context.lock().unwrap() = None;
         {
             let mut s = self.state.lock().unwrap();
             s.original = tracks.clone();
@@ -792,6 +797,7 @@ impl App {
         };
         *self.last_resume_save.lock().unwrap() = std::time::Instant::now();
         self.store.save_resume(&resume);
+        self.home_progress();
     }
 
     fn restore_resume(self: &Arc<Self>) {
@@ -997,6 +1003,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    let home = home::HomeState::load(&store);
     let app = Arc::new(App {
         ui: ui.as_weak(),
         rt: rt.handle().clone(),
@@ -1064,12 +1071,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         store,
         listening: Mutex::new(None),
         last_resume_save: Mutex::new(std::time::Instant::now()),
+        home,
     });
     *app_slot.lock().unwrap() = Some(app.clone());
     errorlog::start(&app);
     app.engine.set_gain(player::gain(settings.volume, false));
     app.apply_appearance();
     app.restore_resume();
+    app.restore_home_context();
     // Tests laufen stumm und außerhalb des sichtbaren Bildschirms (stören niemanden)
     if std::env::var("WAVELY_TEST_PLAY").is_ok() || std::env::var("WAVELY_TEST_STEPS").is_ok() {
         app.state.lock().unwrap().muted = true;

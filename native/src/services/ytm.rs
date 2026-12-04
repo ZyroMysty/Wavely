@@ -947,9 +947,141 @@ pub async fn ytm_home(ytm: &Ytm) -> Result<YtHome, String> {
     })
 }
 
+// --- Neuerscheinungen und Stimmungen (Startseite) ------------------------
+
+/// Album oder Single eines Künstlers
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YtRelease {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub artwork_url: Option<String>,
+    pub year: Option<u16>,
+    pub single: bool,
+}
+
+/// Alben und Singles eines Künstlers (neueste zuerst, wie YouTube Music sie zeigt)
+pub async fn ytm_artist_releases(ytm: &Ytm, id: &str) -> Result<Vec<YtRelease>, String> {
+    let artist = ytm.rp.query().music_artist(id, false).await.map_err(err)?;
+    let name = artist.name.clone();
+    Ok(artist
+        .albums
+        .into_iter()
+        .map(|a| {
+            let artist = a.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ");
+            YtRelease {
+                artwork_url: best_thumbnail(&a.cover),
+                single: !matches!(a.album_type, rustypipe::model::AlbumType::Album),
+                artist: if artist.is_empty() { name.clone() } else { artist },
+                id: a.id,
+                title: a.name,
+                year: a.year,
+            }
+        })
+        .collect())
+}
+
+/// „JJJJ-MM-TT…“ → Unix-Millisekunden (Mitternacht UTC)
+pub fn parse_date_ms(text: &str) -> Option<u64> {
+    let mut parts = text.get(..10)?.split('-');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: i64 = parts.next()?.parse().ok()?;
+    let d: i64 = parts.next()?.parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // Tage seit 1970 (Algorithmus „days from civil“)
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    (days >= 0).then(|| days as u64 * 86_400_000)
+}
+
+/// Erscheinungsdatum eines Albums: YouTube Music verrät nur das Jahr, aber das Video des ersten
+/// Songs hat das genaue Datum (bei offiziellen Songs = Erscheinungstag).
+pub async fn ytm_release_date(ytm: &Ytm, album_id: &str) -> Option<u64> {
+    let album = ytm.rp.query().music_album(album_id).await.ok()?;
+    let first = album.tracks.first()?.id.clone();
+    let raw = ytm
+        .rp
+        .query()
+        .raw(rustypipe::client::ClientType::Desktop, "player", &serde_json::json!({ "videoId": first }))
+        .await
+        .ok()?;
+    let json: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let micro = &json["microformat"]["playerMicroformatRenderer"];
+    let text = micro["publishDate"]
+        .as_str()
+        .or(micro["uploadDate"].as_str())
+        .or(json["microformat"]["microformatDataRenderer"]["uploadDate"].as_str())?;
+    parse_date_ms(text)
+}
+
+/// Stimmungen und Genres von YouTube Music: (ID, Name, ist Stimmung)
+pub async fn ytm_moods(ytm: &Ytm) -> Result<Vec<(String, String, bool)>, String> {
+    let genres = ytm.rp.query().music_genres().await.map_err(err)?;
+    Ok(genres.into_iter().map(|g| (g.id, g.name, g.is_mood)).collect())
+}
+
+/// Songs aus einigen Playlists einer Stimmung (zufällig gewählt)
+pub async fn ytm_mood_tracks(ytm: &Ytm, genre_id: &str, playlists: usize) -> Result<Vec<YtTrack>, String> {
+    use rand::seq::SliceRandom;
+    let genre = ytm.rp.query().music_genre(genre_id).await.map_err(err)?;
+    let mut ids: Vec<String> = genre.sections.iter().flat_map(|s| s.playlists.iter().take(6)).map(|p| p.id.clone()).collect();
+    ids.dedup();
+    ids.shuffle(&mut rand::rng());
+    let mut tracks = Vec::new();
+    for id in ids.into_iter().take(playlists) {
+        if let Ok(p) = ytm.rp.query().music_playlist(&id).await {
+            tracks.extend(p.tracks.items.into_iter().map(YtTrack::from));
+        }
+    }
+    if tracks.is_empty() {
+        return Err("Keine Songs zu dieser Stimmung gefunden".into());
+    }
+    Ok(tracks)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dates() {
+        assert_eq!(parse_date_ms("1970-01-01"), Some(0));
+        assert_eq!(parse_date_ms("2026-12-04T10:00:00-08:00"), Some(1_796_342_400_000));
+        assert_eq!(parse_date_ms("2026"), None);
+    }
+
+    /// Neuerscheinungen und Stimmungen (Netz nötig): cargo test -- --ignored home_live
+    #[test]
+    #[ignore]
+    fn home_live() {
+        let dir = std::env::temp_dir().join("wavely-test-rp");
+        std::fs::create_dir_all(&dir).unwrap();
+        let rp = RustyPipe::builder().storage_dir(&dir).lang(Language::De).build().unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let genres = rt.block_on(rp.query().music_genres()).unwrap();
+        for g in &genres {
+            println!("Genre {} {:?} Stimmung={}", g.id, g.name, g.is_mood);
+        }
+        // Taylor Swift
+        let artist = rt.block_on(rp.query().music_artist("UCPC0L1d253x-KuMNwa05TpA", false)).unwrap();
+        for a in artist.albums.iter().take(3) {
+            let album = rt.block_on(rp.query().music_album(&a.id)).unwrap();
+            let first = album.tracks.first().unwrap().id.clone();
+            let raw = rt
+                .block_on(rp.query().raw(rustypipe::client::ClientType::Desktop, "player", &serde_json::json!({ "videoId": first })))
+                .unwrap();
+            let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            println!("{} ({:?}) → {:?}", a.name, a.year, json["microformat"]["playerMicroformatRenderer"]["publishDate"]);
+        }
+    }
     fn t(title: &str, artist: &str) -> YtTrack {
         YtTrack { id: String::new(), title: title.into(), artist: Some(artist.into()), artists: vec![], album: None, album_id: None, duration: 0.0, artwork_url: None, url: String::new(), views: None }
     }

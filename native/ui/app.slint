@@ -91,6 +91,8 @@ export global Nav {
     in property <bool> all-buttons;
     // Equalizer an (Punkt am Drei-Punkte-Knopf)
     in property <bool> eq-active;
+    // Neue Alben/Singles deiner Künstler (Punkt an „Startseite“)
+    in property <bool> home-dot;
     callback more-menu(length, length);
     // Taste im Fenster: Name, Strg, Umschalt → behandelt?
     callback key(string, bool, bool) -> bool;
@@ -307,6 +309,14 @@ component Sidebar inherits Rectangle {
                         vertical-alignment: center;
                         color: active ? Theme.accent : touch.has-hover ? Theme.text : Theme.text-dim;
                     }
+                }
+                if item.id == "home" && Nav.home-dot && !active: Rectangle {
+                    x: Nav.collapsed ? parent.width - 12px : parent.width - 18px;
+                    y: Nav.collapsed ? 6px : (parent.height - self.height) / 2;
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 3.5px;
+                    background: Theme.accent;
                 }
                 touch := TouchArea {
                     mouse-cursor: pointer;

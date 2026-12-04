@@ -3,6 +3,7 @@
 //! - `resume.json`: Warteschlange zum Fortsetzen nach dem Neustart
 //! - `history.json`: Verlauf (300 Einträge, neueste zuerst)
 //! - `playlists.json`: Wavely-Playlists (gleiches Format wie bisher)
+//! - `recent.json`, `daily_mixes.json`, `new_releases.json`: Startseite (siehe home.rs)
 //! - `stats/plays.jsonl`: jedes Hören für den Rückblick (gleiches Format wie bisher)
 
 use std::{io::Write, path::PathBuf, sync::Mutex};
@@ -54,6 +55,12 @@ pub struct Settings {
     pub hide_ai_songs: bool,
     /// Fehler automatisch an Wavely melden (Firebase)
     pub error_reports: bool,
+    /// Startseite: „Weiterhören“, Tagesmixe und „Neu von deinen Künstlern“ zeigen
+    pub home_continue: bool,
+    pub home_mixes: bool,
+    pub home_releases: bool,
+    /// Startseite: gewählte Stimmungs-Knöpfe (siehe `home::MOODS`)
+    pub home_moods: Vec<String>,
 }
 
 impl Settings {
@@ -73,6 +80,10 @@ impl Default for Settings {
             preserve_pitch: true,
             hide_ai_songs: false,
             error_reports: true,
+            home_continue: true,
+            home_mixes: true,
+            home_releases: true,
+            home_moods: crate::home::MOODS.iter().map(|m| m.0.to_string()).collect(),
             volume: 0.6,
             autoplay: true,
             discord_enabled: true,
@@ -135,13 +146,13 @@ impl Store {
         Self { dir: paths.data.clone(), lock: Mutex::new(()) }
     }
 
-    fn read<T: DeserializeOwned + Default>(&self, name: &str) -> T {
+    pub(crate) fn read<T: DeserializeOwned + Default>(&self, name: &str) -> T {
         let _guard = self.lock.lock().unwrap();
         std::fs::read_to_string(self.dir.join(name)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
     }
 
     /// Erst in eine Zwischendatei schreiben, damit bei einem Absturz nichts kaputtgeht
-    fn write<T: Serialize>(&self, name: &str, value: &T) {
+    pub(crate) fn write<T: Serialize>(&self, name: &str, value: &T) {
         let Ok(json) = serde_json::to_string(value) else { return };
         let _guard = self.lock.lock().unwrap();
         let path = self.dir.join(name);

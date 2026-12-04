@@ -716,6 +716,37 @@ pub async fn spotify_artist(spotify: &Spotify, id: String) -> Result<SpArtist, S
     })
 }
 
+/// Alben und Singles eines Künstlers mit Erscheinungstag (für „Neu von deinen Künstlern“):
+/// (ID, Titel, Künstler, Cover, Datum „JJJJ-MM-TT“, Single)
+pub async fn spotify_artist_releases(
+    spotify: &Spotify,
+    id: &str,
+) -> Result<Vec<(String, String, String, Option<String>, String, bool)>, String> {
+    let page = spotify.get(&format!("/artists/{id}/albums?include_groups=album,single&limit=10")).await?;
+    Ok(page["items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|a| {
+            // Nur Tagesgenaue Daten (manche alte Alben haben nur das Jahr)
+            let date = a["release_date"].as_str().filter(|d| d.len() == 10)?.to_string();
+            let artist = a["artists"]
+                .as_array()
+                .map(|l| l.iter().filter_map(|x| x["name"].as_str()).collect::<Vec<_>>().join(", "))
+                .unwrap_or_default();
+            Some((
+                a["id"].as_str()?.to_string(),
+                a["name"].as_str().unwrap_or_default().to_string(),
+                artist,
+                best_image(&a["images"]),
+                date,
+                a["album_type"].as_str() != Some("album"),
+            ))
+        })
+        .collect())
+}
+
 /// Zuletzt gehört (Spotify-Verlauf)
 pub async fn spotify_recent(spotify: &Spotify) -> Result<Vec<SpTrack>, String> {
     let r = spotify.get("/me/player/recently-played?limit=50").await?;
