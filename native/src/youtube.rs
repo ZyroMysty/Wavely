@@ -132,7 +132,8 @@ pub async fn build(app: &Arc<App>, page: &YtPage, logged_in: bool) -> PageData {
                         ("shuffle", "Zufall", crate::icon::SHUFFLE),
                         ("offline-save", if saved { "Offline gespeichert" } else { "Offline speichern" }, if saved { crate::icon::DOWNLOADED } else { crate::icon::DOWNLOAD }),
                     ]);
-                    p.tracks(detail.tracks.into_iter().map(Track::from));
+                    let tracks: Vec<Track> = detail.tracks.into_iter().map(Track::from).collect();
+                    p.tracks(if id == "LM" { app.merge_duplicates(tracks) } else { tracks });
                 }
                 Err(e) => {
                     p.hero(label, title, "", art.clone(), false);

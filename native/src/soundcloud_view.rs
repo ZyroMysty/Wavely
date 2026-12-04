@@ -138,7 +138,8 @@ pub async fn build(app: &Arc<App>, page: &ScPage) -> PageData {
                 let title = if title.is_empty() { detail.info.title.clone() } else { title.clone() };
                 p.hero(label, &title, &subtitle, art.clone().or(detail.info.artwork_url.clone()), false);
                 p.buttons(&[("play", "Abspielen", icon::PLAY), ("shuffle", "Zufall", icon::SHUFFLE)]);
-                p.tracks(detail.tracks.into_iter().map(Track::from));
+                let tracks: Vec<Track> = detail.tracks.into_iter().map(Track::from).collect();
+                p.tracks(if id == "likes" { app.merge_duplicates(tracks) } else { tracks });
             }
             Err(e) => {
                 p.hero("Playlist", title, "", art.clone(), false);

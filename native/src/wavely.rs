@@ -232,7 +232,14 @@ pub fn playlist_page(app: &Arc<App>, id: &str) -> PageData {
         return p;
     };
     let n = playlist.items.len();
-    p.hero("Wavely-Playlist", &playlist.name, &format!("{n} {}", if n == 1 { "Song" } else { "Songs" }), playlist_art(playlist), false);
+    let tracks: Vec<Track> = playlist.items.iter().map(|i| i.track.clone()).collect();
+    let tracks = app.merge_duplicates(tracks);
+    let hidden = n - tracks.len();
+    let mut count = format!("{n} {}", if n == 1 { "Song" } else { "Songs" });
+    if hidden > 0 {
+        count += &format!(" · {hidden} doppelt ausgeblendet");
+    }
+    p.hero("Wavely-Playlist", &playlist.name, &count, playlist_art(playlist), false);
     p.buttons(&[
         ("play", "Abspielen", icon::PLAY),
         ("shuffle", "Zufall", icon::SHUFFLE),
@@ -242,12 +249,26 @@ pub fn playlist_page(app: &Arc<App>, id: &str) -> PageData {
     if n == 0 {
         p.message("Noch leer – füge Songs über das Menü (Rechtsklick) hinzu.");
     }
-    p.tracks(playlist.items.iter().map(|i| i.track.clone()));
+    p.tracks(tracks);
     p.spacer();
     p
 }
 
 impl App {
+    /// Einstellung „Doppelte zusammenfassen“: gleiche Songs nur einmal (das erste Vorkommen)
+    pub fn merge_duplicates(&self, tracks: Vec<Track>) -> Vec<Track> {
+        let on = {
+            let s = self.settings.lock().unwrap();
+            s.detect_duplicates && s.merge_duplicates
+        };
+        if !on {
+            return tracks;
+        }
+        let keep = crate::dedupe::merged_indices(&tracks);
+        let mut tracks: Vec<Option<Track>> = tracks.into_iter().map(Some).collect();
+        keep.into_iter().filter_map(|i| tracks[i].take()).collect()
+    }
+
     /// Playlists geändert: speichern, anzeigen und ins Wavely-Konto laden
     pub fn playlists_changed(self: &Arc<Self>) {
         self.playlists_changed_local();
@@ -290,6 +311,31 @@ impl App {
     }
 
     pub fn playlist_add(self: &Arc<Self>, id: &str, tracks: Vec<Track>) {
+        // Ein Song, der aus einer anderen Quelle schon drin ist: erst nachfragen
+        if let [track] = tracks.as_slice() {
+            if self.settings.lock().unwrap().detect_duplicates {
+                let found = self.playlists.lock().unwrap().get(id).and_then(|p| {
+                    let other = crate::dedupe::find_other(track, p.items.iter().map(|i| &i.track))?;
+                    Some((p.name.clone(), other.clone()))
+                });
+                let exact = self.playlists.lock().unwrap().get(id).is_some_and(|p| p.items.iter().any(|i| crate::dedupe::same_entry(&i.track, track)));
+                if let (Some((name, other)), false) = (found, exact) {
+                    let message = format!(
+                        "„{}“ ist schon in „{name}“ („{}“, {}).",
+                        track.title,
+                        other.title,
+                        crate::dedupe::source_label(&other.source)
+                    );
+                    self.ask_duplicate(&format!("dup-add:{id}"), track.clone(), message, "Trotzdem hinzufügen");
+                    return;
+                }
+            }
+        }
+        self.playlist_add_now(id, tracks);
+    }
+
+    /// Hinzufügen ohne Nachfrage (gleiche Einträge werden trotzdem übersprungen)
+    pub fn playlist_add_now(self: &Arc<Self>, id: &str, tracks: Vec<Track>) {
         let (added, name) = {
             let mut playlists = self.playlists.lock().unwrap();
             let added = playlists.add(id, tracks.clone());
@@ -337,8 +383,23 @@ impl App {
     }
 
     pub fn dialog_confirm(self: &Arc<Self>, value: String) {
-        self.ui(|ui| ui.global::<Dialog>().set_open(false));
-        match self.dialog_target.lock().unwrap().take() {
+        self.ui(|ui| {
+            let d = ui.global::<Dialog>();
+            d.set_open(false);
+            d.set_message(Default::default());
+        });
+        let target = self.dialog_target.lock().unwrap().take();
+        match target {
+            Some(target) if target == "dup-like" => {
+                let tracks = std::mem::take(&mut *self.dialog_tracks.lock().unwrap());
+                if let Some(track) = tracks.into_iter().next() {
+                    self.set_like(track);
+                }
+            }
+            Some(target) if target.starts_with("dup-add:") => {
+                let tracks = std::mem::take(&mut *self.dialog_tracks.lock().unwrap());
+                self.playlist_add_now(&target["dup-add:".len()..], tracks);
+            }
             Some(target) if target == "together" => self.together_join(value),
             Some(target) if target == "youtube-new" => {
                 let tracks = std::mem::take(&mut *self.dialog_tracks.lock().unwrap());

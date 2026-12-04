@@ -4,6 +4,7 @@
 mod account;
 mod audio;
 mod covers;
+mod dedupe;
 mod errorlog;
 mod host;
 mod icon;
@@ -25,6 +26,7 @@ mod panel;
 mod player;
 mod services;
 mod settings;
+mod shuffle;
 mod soundcloud_view;
 #[cfg(windows)]
 mod spotify_engine;
@@ -74,6 +76,8 @@ pub struct App {
     pub yt_checking: AtomicBool,
     /// Gelikte YouTube-Songs (Video-IDs)
     pub liked: Mutex<std::collections::HashSet<String>>,
+    /// Gelikte YouTube-Songs zum Erkennen von Doppelten (Video-ID, Vergleichsform)
+    pub liked_songs: Mutex<Vec<(String, dedupe::SongKey)>>,
     /// Eigene YouTube-Playlists (ID, Name), zu denen man Songs hinzufügen kann
     pub yt_playlists: Mutex<Vec<(String, String)>>,
     pub playlists: Mutex<playlists::Playlists>,
@@ -378,6 +382,8 @@ impl App {
     }
 
     pub fn play_list(self: &Arc<Self>, tracks: Vec<Track>, index: usize) {
+        let shuffle_on = self.state.lock().unwrap().shuffle;
+        let mut ctx = if shuffle_on { self.shuffle_context() } else { None };
         {
             let mut s = self.state.lock().unwrap();
             s.original = tracks.clone();
@@ -385,7 +391,8 @@ impl App {
             if s.shuffle {
                 let first = tracks[index].clone();
                 let rest: Vec<Track> = tracks.into_iter().enumerate().filter(|(i, _)| *i != index).map(|(_, t)| t).collect();
-                s.queue = std::iter::once(first).chain(player::shuffled(rest)).collect();
+                let rest = shuffle::order(rest, ctx.as_mut(), &first);
+                s.queue = std::iter::once(first).chain(rest).collect();
                 s.index = Some(0);
             } else {
                 s.queue = tracks;
@@ -567,7 +574,39 @@ impl App {
         self.sync_player();
     }
 
+    /// Wissen für Smart Shuffle (None = Smart Shuffle aus, echter Zufall)
+    pub fn shuffle_context(&self) -> Option<shuffle::Context> {
+        if !self.settings.lock().unwrap().smart_shuffle {
+            return None;
+        }
+        let recent = self
+            .history
+            .lock()
+            .unwrap()
+            .iter()
+            .take(shuffle::RECENT_COUNT)
+            .enumerate()
+            .map(|(ago, e)| (shuffle::track_key(&e.track), ago))
+            .rev() // bei Doppelten zählt das neueste
+            .collect();
+        // Likes gibt es (bisher) nur bei YouTube Music
+        let liked = self.liked.lock().unwrap().iter().map(|id| format!("youtube:{id}")).collect();
+        Some(shuffle::Context { recent, liked, before: Vec::new() })
+    }
+
+    /// Startsong für „Zufall“ auf einer Seite: bei Smart Shuffle der erste der klugen Reihenfolge
+    pub fn shuffle_start(&self, tracks: &[Track]) -> usize {
+        match self.shuffle_context() {
+            Some(ctx) => {
+                let first = shuffle::smart_shuffled(tracks.to_vec(), &ctx).into_iter().next();
+                first.and_then(|f| tracks.iter().position(|t| t.source == f.source && t.id == f.id)).unwrap_or(0)
+            }
+            None => rand::random_range(0..tracks.len()),
+        }
+    }
+
     pub fn toggle_shuffle(self: &Arc<Self>) {
+        let mut ctx = self.shuffle_context();
         {
             let mut s = self.state.lock().unwrap();
             s.shuffle = !s.shuffle;
@@ -575,7 +614,8 @@ impl App {
                 let current = s.queue[i].clone();
                 if s.shuffle {
                     let rest: Vec<Track> = s.queue.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, t)| t.clone()).collect();
-                    s.queue = std::iter::once(current).chain(player::shuffled(rest)).collect();
+                    let rest = shuffle::order(rest, ctx.as_mut(), &current);
+                    s.queue = std::iter::once(current).chain(rest).collect();
                     s.index = Some(0);
                 } else {
                     let original = s.original.clone();
@@ -1007,6 +1047,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         view: Mutex::new("home".into()),
         stacks: Mutex::new(Default::default()),
         liked: Mutex::new(Default::default()),
+        liked_songs: Mutex::new(Vec::new()),
         yt_playlists: Mutex::new(Vec::new()),
         playlists: Mutex::new(playlists::Playlists::load(&store)),
         charts: Mutex::new(None),
@@ -1149,7 +1190,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     pg.on_track_menu(move |row, x, y| {
         let Some((track, index)) = a.page_track(row as usize) else { return };
         let playlist = match a.current_page() {
-            Some(nav::PageKind::Playlist(id)) => Some((id, index)),
+            Some(nav::PageKind::Playlist(id)) => {
+                // Angezeigte Zeile ≠ Eintrag, wenn Doppelte zusammengefasst sind
+                let item = a.playlists.lock().unwrap().get(&id).and_then(|p| p.items.iter().position(|i| dedupe::same_entry(&i.track, &track)));
+                Some((id, item.unwrap_or(index)))
+            }
             _ => None,
         };
         a.open_track_menu(menu::MenuContext { track, queue_index: None, playlist }, x, y);
@@ -1180,7 +1225,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let a = app.clone();
     d.on_confirm(move |value| a.dialog_confirm(value.to_string()));
     let a = app.clone();
-    d.on_cancel(move || a.ui(|ui| ui.global::<Dialog>().set_open(false)));
+    d.on_cancel(move || {
+        a.dialog_tracks.lock().unwrap().clear();
+        a.ui(|ui| {
+            let d = ui.global::<Dialog>();
+            d.set_open(false);
+            d.set_message(Default::default());
+        })
+    });
 
     let side = ui.global::<Side>();
     let a = app.clone();

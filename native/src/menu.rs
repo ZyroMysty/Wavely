@@ -181,9 +181,10 @@ impl App {
                 slint::Timer::single_shot(std::time::Duration::from_millis(250), move || app.force_full_repaint());
             }
             "like" => {
+                // Taskleiste/Mini-Player: Hauptfenster ist evtl. nicht zu sehen → ohne Doppelt-Nachfrage
                 let track = self.state.lock().unwrap().current().cloned();
                 if let Some(track) = track {
-                    self.toggle_like(track);
+                    self.set_like(track);
                 }
             }
             _ => {}
@@ -442,6 +443,35 @@ impl App {
     }
 
     pub fn toggle_like(self: &Arc<Self>, track: Track) {
+        // Derselbe Song (anderer Upload, z. B. Musikvideo statt Song) schon gelikt? Erst nachfragen
+        let liking = !self.liked.lock().unwrap().contains(&track.id);
+        if liking && self.settings.lock().unwrap().detect_duplicates {
+            let key = crate::dedupe::SongKey::of(&track);
+            let other = self.liked_songs.lock().unwrap().iter().any(|(id, k)| *id != track.id && k.matches(&key));
+            if other {
+                let message = format!("„{}“ ist schon in „Musik, die ich mag“ – als anderer Upload desselben Songs.", track.title);
+                self.ask_duplicate("dup-like", track, message, "Trotzdem liken");
+                return;
+            }
+        }
+        self.set_like(track);
+    }
+
+    /// Hinweis „Ist schon drin“ mit „Trotzdem …“ (Ziel `target` wird in dialog_confirm ausgeführt)
+    pub fn ask_duplicate(self: &Arc<Self>, target: &str, track: Track, message: String, confirm: &'static str) {
+        *self.dialog_tracks.lock().unwrap() = vec![track];
+        *self.dialog_target.lock().unwrap() = Some(target.to_string());
+        self.ui(move |ui| {
+            let d = ui.global::<crate::Dialog>();
+            d.set_title("Ist schon drin".into());
+            d.set_message(message.into());
+            d.set_confirm_text(confirm.into());
+            d.set_open(true);
+        });
+    }
+
+    /// Like setzen bzw. entfernen (ohne Nachfrage)
+    pub fn set_like(self: &Arc<Self>, track: Track) {
         let liked = {
             let mut set = self.liked.lock().unwrap();
             let liked = !set.contains(&track.id);
@@ -456,7 +486,15 @@ impl App {
         let app = self.clone();
         self.rt.spawn(async move {
             match ytm::ytm_set_like(&app.ytm, track.id.clone(), liked).await {
-                Ok(()) => app.toast(if liked { "Zu „Musik, die ich mag“ hinzugefügt" } else { "Aus „Musik, die ich mag“ entfernt" }, false),
+                Ok(()) => {
+                    let mut songs = app.liked_songs.lock().unwrap();
+                    songs.retain(|(id, _)| *id != track.id);
+                    if liked {
+                        songs.push((track.id.clone(), crate::dedupe::SongKey::of(&track)));
+                    }
+                    drop(songs);
+                    app.toast(if liked { "Zu „Musik, die ich mag“ hinzugefügt" } else { "Aus „Musik, die ich mag“ entfernt" }, false)
+                }
                 Err(e) => {
                     // Zurücknehmen
                     let mut set = app.liked.lock().unwrap();
@@ -599,7 +637,7 @@ impl App {
                 *app.yt_playlists.lock().unwrap() =
                     library.playlists.into_iter().filter(|p| p.editable).map(|p| (p.id, p.title)).collect();
             }
-            let liked = ytm::ytm_liked_ids(&app.ytm).await;
+            let liked = ytm::ytm_liked_tracks(&app.ytm).await;
             let account = ytm::ytm_account(&app.ytm).await.ok();
             let photo = account.as_ref().and_then(|a| a.photo_url.clone());
             let name = account.and_then(|a| a.name);
@@ -617,8 +655,10 @@ impl App {
                 }
                 return;
             }
-            if let Ok(ids) = liked {
-                *app.liked.lock().unwrap() = ids.into_iter().collect();
+            if let Ok(tracks) = liked {
+                let tracks: Vec<Track> = tracks.into_iter().map(Track::from).collect();
+                *app.liked_songs.lock().unwrap() = tracks.iter().map(|t| (t.id.clone(), crate::dedupe::SongKey::of(t))).collect();
+                *app.liked.lock().unwrap() = tracks.into_iter().map(|t| t.id).collect();
                 app.sync_player();
             }
             let name = name.unwrap_or_default();

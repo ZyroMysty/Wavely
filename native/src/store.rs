@@ -54,6 +54,12 @@ pub struct Settings {
     pub hide_ai_songs: bool,
     /// Fehler automatisch an Wavely melden (Firebase)
     pub error_reports: bool,
+    /// Zufall mit Künstler-Abstand, kürzlich Gehörtes ans Ende, Likes etwas öfter vorne
+    pub smart_shuffle: bool,
+    /// Gleiche Songs aus verschiedenen Quellen erkennen (Hinweis beim Liken/Hinzufügen)
+    pub detect_duplicates: bool,
+    /// Gleiche Songs in Likes und Playlists nur einmal anzeigen
+    pub merge_duplicates: bool,
 }
 
 impl Settings {
@@ -73,6 +79,9 @@ impl Default for Settings {
             preserve_pitch: true,
             hide_ai_songs: false,
             error_reports: true,
+            smart_shuffle: true,
+            detect_duplicates: true,
+            merge_duplicates: false,
             volume: 0.6,
             autoplay: true,
             discord_enabled: true,
