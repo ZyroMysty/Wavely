@@ -50,7 +50,8 @@ impl App {
             || {},
         );
         if let Err(e) = result {
-            self.toast(&format!("Anmeldefenster konnte nicht geöffnet werden: {e}"), true);
+            let a = self.clone();
+            self.toast_problem_retry("anmeldung", "Das Anmeldefenster ließ sich nicht öffnen", &e.to_string(), Some(move || a.youtube_login()));
         }
     }
 
@@ -74,7 +75,10 @@ impl App {
                     app.yt_init();
                     app.apply_quality();
                 }
-                Err(e) => app.toast(&format!("YouTube-Anmeldung fehlgeschlagen: {e}"), true),
+                Err(e) => {
+                    let a = app.clone();
+                    app.toast_problem_retry("anmeldung", "Die Anmeldung bei YouTube Music hat nicht geklappt", &e.to_string(), Some(move || a.youtube_login()));
+                }
             }
         });
     }
@@ -233,7 +237,8 @@ impl App {
             || {},
         );
         if let Err(e) = result {
-            self.toast(&format!("Anmeldefenster konnte nicht geöffnet werden: {e}"), true);
+            let a = self.clone();
+            self.toast_problem_retry("anmeldung", "Das Anmeldefenster ließ sich nicht öffnen", &e.to_string(), Some(move || a.soundcloud_login()));
             return;
         }
         // SoundCloud meldet im Overlay an, ohne neu zu laden → jede Sekunde nachsehen (höchstens 15 Minuten)
@@ -261,7 +266,8 @@ impl App {
                 Ok(_) => app.toast("Bei SoundCloud angemeldet", false),
                 Err(e) => {
                     app.soundcloud.save_token(None).await;
-                    app.toast(&format!("SoundCloud-Anmeldung fehlgeschlagen: {e}"), true);
+                    let a = app.clone();
+                    app.toast_problem_retry("anmeldung", "Die Anmeldung bei SoundCloud hat nicht geklappt", &e, Some(move || a.soundcloud_login()));
                 }
             }
             app.settings_changed();

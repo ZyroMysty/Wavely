@@ -731,7 +731,7 @@ impl App {
                             let _ = app.account.touch_profile().await;
                             app.toast("Name geändert", false)
                         }
-                        Err(e) => app.toast(&e, true),
+                        Err(e) => app.toast_problem("einstellungen", "Die Client ID konnte nicht gespeichert werden", &e),
                     }
                     app.settings_changed();
                 });
@@ -759,7 +759,7 @@ impl App {
                         false,
                     );
                 }
-                Err(e) => app.toast(&e, true),
+                Err(e) => app.toast_problem("einstellungen", "Die Client ID konnte nicht gespeichert werden", &e),
             }
             app.settings_changed();
         });

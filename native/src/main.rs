@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod account;
+mod admin_errors;
 mod audio;
 mod covers;
 mod errorlog;
@@ -23,6 +24,7 @@ mod offline;
 mod pages;
 mod panel;
 mod player;
+mod problem;
 mod services;
 mod settings;
 mod soundcloud_view;
@@ -82,6 +84,10 @@ pub struct App {
     pub charts_loading: AtomicBool,
     pub menu: Mutex<Option<menu::MenuContext>>,
     pub toast_token: AtomicU64,
+    /// Knopf „Erneut versuchen“ der angezeigten Meldung
+    pub toast_retry: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// Admins: Übersicht der Fehlerberichte (Filter, geladene Berichte)
+    pub error_reports: Mutex<admin_errors::ReportsView>,
     /// Namensdialog: umzubenennende Playlist (None = neue) und Songs für eine neue Playlist
     pub dialog_target: Mutex<Option<String>>,
     pub dialog_tracks: Mutex<Vec<Track>>,
@@ -257,6 +263,7 @@ impl App {
             p.set_has_track(has_track);
             p.set_playing(playing);
             p.set_loading(loading);
+            p.set_can_retry(!error.is_empty() && self.state.lock().unwrap().error_retry);
             p.set_error(error.into());
             p.set_duration(duration as f32);
             p.set_duration_text(format_time(duration).into());
@@ -410,6 +417,7 @@ impl App {
             s.loading = true;
             s.playing = false;
             s.error = None;
+            s.error_retry = false;
             track
         };
         self.sync_player();
@@ -440,25 +448,77 @@ impl App {
 
     /// Über Wavelys eigenen Player laden
     fn load_audio(self: &Arc<Self>, index: usize, track: Track, start_at: f64) {
+        self.load_audio_attempt(index, track, start_at, 0);
+    }
+
+    /// Bei vorübergehenden Fehlern (Internet weg, YouTube verweigert, Dienst nicht erreichbar)
+    /// wird einmal still neu versucht, bevor eine Meldung erscheint
+    fn load_audio_attempt(self: &Arc<Self>, index: usize, track: Track, start_at: f64, attempt: u32) {
         let app = self.clone();
+        let again = track.clone();
         let title = track.title.clone();
+        let generation_before = self.state.lock().unwrap().generation;
         let context = format!("Song {}:{} „{}“ von {}", track.source, track.id, track.title, track.artist.as_deref().unwrap_or("?"));
         player::start_load(self, track, start_at, move |result| {
-            let mut s = app.state.lock().unwrap();
-            if s.index != Some(index) {
+            let e = match result {
+                Ok(generation) => {
+                    let mut s = app.state.lock().unwrap();
+                    if s.index == Some(index) {
+                        s.generation = generation;
+                    }
+                    return;
+                }
+                Err(e) => e,
+            };
+            let still_current = move |app: &Arc<App>| {
+                let s = app.state.lock().unwrap();
+                s.index == Some(index) && s.generation == generation_before
+            };
+            if !still_current(&app) {
                 return;
             }
-            match result {
-                Ok(generation) => s.generation = generation,
-                Err(e) => {
-                    s.loading = false;
-                    s.error = Some(format!("„{title}“ konnte nicht geladen werden: {e}"));
-                    drop(s);
-                    crate::errorlog::report_with("wiedergabe", &e, Some(context.clone()));
-                    app.sync_player();
+            let handle = app.rt.clone();
+            handle.spawn(async move {
+                let problem = crate::problem::Problem::diagnosed(&format!("„{title}“ konnte nicht geladen werden"), &e).await;
+                if attempt == 0 && problem.cause.temporary() {
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if still_current(&app) {
+                            app.load_audio_attempt(index, again, start_at, attempt + 1);
+                        }
+                    });
+                    return;
                 }
-            }
+                {
+                    let mut s = app.state.lock().unwrap();
+                    if s.index != Some(index) || s.generation != generation_before {
+                        return;
+                    }
+                    s.loading = false;
+                    // Titel steht schon in der Leiste darüber: hier nur Ursache und Hinweis
+                    let service = match crate::problem::service_of(&e) {
+                        "" => "YouTube",
+                        service => service,
+                    };
+                    s.error = Some(problem.cause.hint(service));
+                    s.error_retry = problem.cause.retryable();
+                }
+                problem.report_with("wiedergabe", context);
+                app.sync_player();
+            });
         });
+    }
+
+    /// „Erneut versuchen“ in der Player-Leiste: laufenden Song an derselben Stelle neu laden
+    pub fn retry_current(self: &Arc<Self>) {
+        let (index, position) = {
+            let mut s = self.state.lock().unwrap();
+            s.error_streak = 0;
+            (s.index, s.position)
+        };
+        if let Some(index) = index {
+            self.load(index, position);
+        }
     }
 
     pub fn toggle_play(self: &Arc<Self>) {
@@ -755,11 +815,22 @@ impl App {
                     s.loading = false;
                     s.playing = false;
                     s.error_streak += 1;
-                    let title = s.current().map(|t| t.title.clone()).unwrap_or_default();
-                    s.error = Some(format!("„{title}“ konnte nicht abgespielt werden ({message})"));
+                    let problem = crate::problem::Problem::quick("Der Song konnte nicht abgespielt werden", &message);
+                    let context = s.current().map(|t| format!("Song {}:{} „{}“", t.source, t.id, t.title)).unwrap_or_default();
+                    problem.report_with("wiedergabe", context);
+                    // Ohne bekannte Ursache: einfacher Satz statt „Etwas ist schiefgelaufen“
+                    s.error = Some(match problem.cause {
+                        crate::problem::Cause::Other => "Konnte nicht abgespielt werden – nochmal versuchen oder einen anderen Song wählen.".into(),
+                        cause => cause.hint(match crate::problem::service_of(&message) {
+                            "" => "YouTube",
+                            service => service,
+                        }),
+                    });
+                    s.error_retry = problem.cause.retryable();
                     let more = s.index.is_some_and(|i| i + 1 < s.queue.len());
                     if s.error_streak >= 3 {
-                        s.error = Some("Mehrere Songs hintereinander konnten nicht abgespielt werden – Wiedergabe angehalten.".into());
+                        s.error = Some("Mehrere Songs hintereinander gingen nicht – Wiedergabe angehalten. Internet prüfen und nochmal versuchen.".into());
+                        s.error_retry = true;
                         s.error_streak = 0;
                         false
                     } else {
@@ -1013,6 +1084,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         charts_loading: AtomicBool::new(false),
         menu: Mutex::new(None),
         toast_token: AtomicU64::new(0),
+        toast_retry: Mutex::new(None),
+        error_reports: Mutex::new(Default::default()),
         dialog_target: Mutex::new(None),
         dialog_tracks: Mutex::new(Vec::new()),
         page: Mutex::new(Default::default()),
@@ -1086,6 +1159,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let p = ui.global::<Player>();
     let a = app.clone();
     p.on_toggle_play(move || a.toggle_play());
+    let a = app.clone();
+    p.on_retry(move || a.retry_current());
+    let a = app.clone();
+    ui.global::<Toast>().on_retry(move || a.toast_retry_clicked());
     let a = app.clone();
     p.on_next(move || a.next());
     let a = app.clone();

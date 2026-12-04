@@ -88,7 +88,7 @@ pub async fn build(app: &Arc<App>, page: &YtPage, logged_in: bool) -> PageData {
                         p.cards(library.albums.into_iter().map(card).collect());
                     }
                 }
-                Err(e) => p.error(format!("Bibliothek konnte nicht geladen werden: {e}")),
+                Err(e) => p.error("YouTube", "Deine Bibliothek konnte nicht geladen werden", e),
             }
         }
         YtPage::Search(query) => match ytm::ytm_search(ytm, query.clone()).await {
@@ -113,7 +113,7 @@ pub async fn build(app: &Arc<App>, page: &YtPage, logged_in: bool) -> PageData {
                     p.message("Keine Treffer.");
                 }
             }
-            Err(e) => p.error(format!("Suche fehlgeschlagen: {e}")),
+            Err(e) => p.error("YouTube", "Die Suche hat nicht geklappt", e),
         },
         YtPage::Collection { kind, id, title, art } => {
             let label = if kind == "album" { "Album" } else { "Playlist" };
@@ -136,7 +136,7 @@ pub async fn build(app: &Arc<App>, page: &YtPage, logged_in: bool) -> PageData {
                 }
                 Err(e) => {
                     p.hero(label, title, "", art.clone(), false);
-                    p.error(format!("Konnte nicht geladen werden: {e}"));
+                    p.error("YouTube", "Die Seite konnte nicht geladen werden", e);
                 }
             }
         }
@@ -171,7 +171,7 @@ pub async fn build(app: &Arc<App>, page: &YtPage, logged_in: bool) -> PageData {
             }
             Err(e) => {
                 p.hero("Künstler", name, "", None, true);
-                p.error(format!("Konnte nicht geladen werden: {e}"));
+                p.error("YouTube", "Die Seite konnte nicht geladen werden", e);
             }
         },
     }

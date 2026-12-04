@@ -104,7 +104,7 @@ pub async fn build(app: &Arc<App>, page: &ScPage) -> PageData {
                         p.cards(library.following.into_iter().map(artist_card).collect());
                     }
                 }
-                Err(e) => p.error(format!("Bibliothek konnte nicht geladen werden: {e}")),
+                Err(e) => p.error("SoundCloud", "Deine Bibliothek konnte nicht geladen werden", e),
             }
         }
         ScPage::Search(query) => match soundcloud::soundcloud_search(sc, query.clone()).await {
@@ -128,7 +128,7 @@ pub async fn build(app: &Arc<App>, page: &ScPage) -> PageData {
                     p.message("Keine Treffer.");
                 }
             }
-            Err(e) => p.error(format!("Suche fehlgeschlagen: {e}")),
+            Err(e) => p.error("SoundCloud", "Die Suche hat nicht geklappt", e),
         },
         ScPage::Collection { id, title, art } => match soundcloud::soundcloud_collection(sc, id.clone()).await {
             Ok(detail) => {
@@ -142,7 +142,7 @@ pub async fn build(app: &Arc<App>, page: &ScPage) -> PageData {
             }
             Err(e) => {
                 p.hero("Playlist", title, "", art.clone(), false);
-                p.error(format!("Konnte nicht geladen werden: {e}"));
+                p.error("SoundCloud", "Die Seite konnte nicht geladen werden", e);
             }
         },
         ScPage::Artist { id, name } => match soundcloud::soundcloud_artist(sc, id.clone()).await {
@@ -171,7 +171,7 @@ pub async fn build(app: &Arc<App>, page: &ScPage) -> PageData {
             }
             Err(e) => {
                 p.hero("Künstler", name, "", None, true);
-                p.error(format!("Konnte nicht geladen werden: {e}"));
+                p.error("SoundCloud", "Die Seite konnte nicht geladen werden", e);
             }
         },
     }

@@ -174,21 +174,26 @@ impl App {
         match page {
             PageKind::Yt(yt) => {
                 let loading = youtube::loading(&yt);
-                self.load_remote(token, back, loading, move |app| async move {
-                    let logged_in = app.yt_logged_in.load(Ordering::Relaxed);
-                    youtube::build(&app, &yt, logged_in).await
+                self.load_remote(token, back, loading, move |app| {
+                    let yt = yt.clone();
+                    async move {
+                        let logged_in = app.yt_logged_in.load(Ordering::Relaxed);
+                        youtube::build(&app, &yt, logged_in).await
+                    }
                 });
             }
             PageKind::Sc(sc) => {
                 let loading = crate::soundcloud_view::loading(&sc);
-                self.load_remote(token, back, loading, move |app| async move {
-                    crate::soundcloud_view::build(&app, &sc).await
+                self.load_remote(token, back, loading, move |app| {
+                    let sc = sc.clone();
+                    async move { crate::soundcloud_view::build(&app, &sc).await }
                 });
             }
             PageKind::Sp(sp) => {
                 let loading = crate::spotify_view::loading(&sp);
-                self.load_remote(token, back, loading, move |app| async move {
-                    crate::spotify_view::build(&app, &sp).await
+                self.load_remote(token, back, loading, move |app| {
+                    let sp = sp.clone();
+                    async move { crate::spotify_view::build(&app, &sp).await }
                 });
             }
             PageKind::Playlist(id) => {
@@ -241,7 +246,7 @@ impl App {
     /// würde jeder Ansichtswechsel die Liste neu aufbauen und die Scrollposition verlieren.
     fn load_remote<F, Fut>(self: &Arc<Self>, token: u64, back: bool, loading: pages::PageData, build: F)
     where
-        F: FnOnce(Arc<App>) -> Fut + Send + 'static,
+        F: Fn(Arc<App>) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = pages::PageData> + Send + 'static,
     {
         let key = self.page_key();
@@ -258,13 +263,38 @@ impl App {
         };
         let app = self.clone();
         self.rt.spawn(async move {
-            let data = build(app.clone()).await;
+            let mut data = build(app.clone()).await;
             if app.page_token.load(Ordering::SeqCst) != token {
                 return;
+            }
+            // Fehler: Ursache genauer bestimmen; bei vorübergehenden Fehlern still noch einmal laden
+            if data.problem.is_some() {
+                data.diagnose_problem().await;
+                if data.problem.as_ref().is_some_and(|p| p.problem.cause.temporary()) {
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    if app.page_token.load(Ordering::SeqCst) != token {
+                        return;
+                    }
+                    data = build(app.clone()).await;
+                    if app.page_token.load(Ordering::SeqCst) != token {
+                        return;
+                    }
+                    data.diagnose_problem().await;
+                }
+                if let Some(p) = &data.problem {
+                    p.problem.report("seite");
+                }
+                // Letzter Stand ist schon zu sehen: lieber den behalten als eine Fehlerseite zeigen
+                if data.problem.is_some() && shown.is_some() {
+                    return;
+                }
             }
             let fingerprint = format!("{:?}", data.rows);
             if shown.as_ref() != Some(&fingerprint) {
                 app.set_page(data.clone(), back, false);
+            }
+            if data.problem.is_some() {
+                return;
             }
             let mut cache = app.page_cache.lock().unwrap();
             if cache.len() > 50 {
@@ -389,6 +419,7 @@ impl App {
         }
         let tracks = self.page.lock().unwrap().tracks.clone();
         match action {
+            "page-retry" => self.refresh_page(),
             "play" | "shuffle" if !tracks.is_empty() => {
                 let shuffle = action == "shuffle";
                 if self.state.lock().unwrap().shuffle != shuffle {

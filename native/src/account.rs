@@ -792,7 +792,7 @@ impl App {
                     app.toast("Konto und Cloud-Daten gelöscht", false);
                 }
                 Err(e) => {
-                    app.toast(&format!("Konto konnte nicht gelöscht werden: {e}"), true);
+                    app.toast_problem("konto", "Das Konto konnte nicht gelöscht werden", &e);
                     // Abgleich wieder starten, wenn noch angemeldet
                     if app.account.logged_in().is_some() && app.sync_generation.load(Ordering::SeqCst) == generation + 1 {
                         app.start_sync();
@@ -808,7 +808,7 @@ impl App {
         self.rt.spawn(async move {
             match app.account.reset_password(&email).await {
                 Ok(()) => app.toast("E-Mail zum Zurücksetzen ist unterwegs", false),
-                Err(e) => app.toast(&e, true),
+                Err(e) => app.toast_problem("konto", "Die E-Mail konnte nicht verschickt werden", &e),
             }
         });
     }

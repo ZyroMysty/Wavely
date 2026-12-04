@@ -295,7 +295,7 @@ impl App {
                         }
                         app.offline.save(&index);
                         drop(index);
-                        app.toast(&format!("Speichern fehlgeschlagen: {e}"), true);
+                        app.toast_problem("offline", "Der Song konnte nicht offline gespeichert werden", &e);
                     }
                 }
                 if app.offline.pending.lock().unwrap().is_empty() {

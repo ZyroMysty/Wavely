@@ -52,6 +52,17 @@ pub struct RowData {
 pub struct PageData {
     pub rows: Vec<RowData>,
     pub tracks: Vec<Track>,
+    /// Fehler beim Laden (Zeile der Meldung, Dienst, was nicht geklappt hat, Fehler) – wird
+    /// beim Laden still wiederholt und erst danach gemeldet (siehe `App::load_remote`)
+    pub problem: Option<PageProblem>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PageProblem {
+    pub row: usize,
+    pub service: &'static str,
+    pub what: String,
+    pub problem: crate::problem::Problem,
 }
 
 impl PageData {
@@ -68,10 +79,29 @@ impl PageData {
         self.rows.push(RowData { kind: "message", text: text.into(), ..Default::default() });
     }
 
-    pub fn error(&mut self, text: impl Into<String>) {
-        let text = text.into();
-        crate::errorlog::report("seite", &text);
-        self.rows.push(RowData { kind: "message", text, number: 1, ..Default::default() });
+    /// Fehler beim Laden: verständlicher Satz und „Erneut versuchen“ (Technik nur im Bericht).
+    /// `service`: „YouTube“, „Spotify“, …; `what`: z. B. „Die Suche hat nicht geklappt“
+    pub fn error(&mut self, service: &'static str, what: &str, detail: impl std::fmt::Display) {
+        let detail = detail.to_string();
+        let problem = crate::problem::Problem::for_service(what, &detail, crate::problem::classify(&detail), service);
+        let row = self.rows.len();
+        self.rows.push(RowData { kind: "message", text: problem.text.clone(), number: 1, ..Default::default() });
+        if problem.cause.retryable() {
+            self.buttons(&[("page-retry", "Erneut versuchen", crate::icon::REFRESH)]);
+        }
+        self.problem = Some(PageProblem { row, service, what: what.to_string(), problem });
+    }
+
+    /// Nach der Netz-Prüfung: Ursache genauer (kein Internet oder Dienst nicht erreichbar)
+    pub async fn diagnose_problem(&mut self) {
+        let Some(p) = self.problem.as_mut() else { return };
+        let cause = crate::problem::diagnose(&p.problem.detail).await;
+        if cause != p.problem.cause {
+            p.problem = crate::problem::Problem::for_service(&p.what, &p.problem.detail, cause, p.service);
+            if let Some(row) = self.rows.get_mut(p.row) {
+                row.text = p.problem.text.clone();
+            }
+        }
     }
 
     pub fn text(&mut self, text: impl Into<String>) {

@@ -195,7 +195,10 @@ impl App {
                     app.settings_changed();
                 }
                 Ok(_) if manual => app.toast("Wavely ist aktuell", false),
-                Err(e) if manual => app.toast(&format!("Update-Suche fehlgeschlagen: {e}"), true),
+                Err(e) if manual => {
+                    let a = app.clone();
+                    app.toast_problem_retry("update", "Die Suche nach Updates hat nicht geklappt", &e, Some(move || a.check_update(true)));
+                }
                 _ => {}
             }
         });
@@ -251,7 +254,10 @@ impl App {
                     });
                 }
                 Ok(_) => app.toast("Keine Versionen gefunden", true),
-                Err(e) => app.toast(&format!("Versionen konnten nicht geladen werden: {e}"), true),
+                Err(e) => {
+                    let a = app.clone();
+                    app.toast_problem_retry("update", "Die Versionen konnten nicht geladen werden", &e, Some(move || a.open_version_menu()));
+                }
             }
         });
     }
@@ -267,7 +273,11 @@ impl App {
         self.rt.spawn(async move {
             match choice.manifest().await {
                 Ok(manifest) => app.install_manifest(manifest),
-                Err(e) => app.toast(&format!("Version {} nicht verfügbar: {e}", choice.version), true),
+                Err(e) => {
+                    let a = app.clone();
+                    let version = choice.version.clone();
+                    app.toast_problem_retry("update", &format!("Version {} konnte nicht geladen werden", choice.version), &e, Some(move || a.install_version(&version)));
+                }
             }
         });
     }
@@ -296,7 +306,11 @@ impl App {
                         }
                     });
                 }
-                Err(e) => app.toast(&format!("Update fehlgeschlagen: {e}"), true),
+                Err(e) => {
+                    let a = app.clone();
+                    let manifest = manifest.clone();
+                    app.toast_problem_retry("update", "Das Update konnte nicht geladen werden", &e, Some(move || a.install_manifest(manifest.clone())));
+                }
             }
         });
     }

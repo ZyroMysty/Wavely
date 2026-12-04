@@ -350,7 +350,7 @@ impl App {
                             app.yt_playlists.lock().unwrap().insert(0, (id, value.clone()));
                             app.toast(&format!("YouTube-Playlist „{value}“ erstellt"), false);
                         }
-                        Err(e) => app.toast(&format!("Playlist konnte nicht erstellt werden: {e}"), true),
+                        Err(e) => app.toast_problem("playlist", &format!("Die Playlist „{value}“ konnte nicht erstellt werden"), &e),
                     }
                 });
             }
