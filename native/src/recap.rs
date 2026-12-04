@@ -15,7 +15,7 @@ use crate::{
 
 pub const RANGES: &[(&str, &str)] = &[("week", "7 Tage"), ("month", "30 Tage"), ("year", "Dieses Jahr"), ("all", "Insgesamt")];
 const WEEKDAYS: [&str; 7] = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
-const WEEKDAYS_LONG: [&str; 7] = ["montags", "dienstags", "mittwochs", "donnerstags", "freitags", "samstags", "sonntags"];
+pub const WEEKDAYS_LONG: [&str; 7] = ["montags", "dienstags", "mittwochs", "donnerstags", "freitags", "samstags", "sonntags"];
 
 fn since(range: &str) -> u64 {
     let now = crate::store::now_ms();
@@ -32,7 +32,7 @@ fn since(range: &str) -> u64 {
     }
 }
 
-fn fmt(n: u64) -> String {
+pub fn fmt(n: u64) -> String {
     // Tausenderpunkte wie toLocaleString("de-DE")
     let s = n.to_string();
     let mut out = String::new();
@@ -91,6 +91,8 @@ pub fn page(app: &Arc<App>, range: &str) -> PageData {
         p.message("Für diesen Zeitraum gibt es noch keine Daten. Wavely zählt jeden Song, den du mindestens 10 Sekunden hörst.");
         return p;
     }
+    // Story „Dein Sound“ (7 Tage: zu wenig Daten, dann die letzten 30 Tage)
+    p.buttons(&[("story", if range == "week" { "Story ansehen (30 Tage)" } else { "Story ansehen" }, crate::icon::PLAY)]);
 
     let offset = crate::host::local_offset_ms();
     let mut seconds = 0u64;
@@ -168,7 +170,7 @@ pub fn page(app: &Arc<App>, range: &str) -> PageData {
                 subtitle: format!("{} Min. · {} {}", fmt(secs / 60), songs.len(), if songs.len() == 1 { "Song" } else { "Songs" }),
                 art: art.clone(),
                 round: true,
-                target: Target::Action(String::new()),
+                target: Target::Open(Box::new(crate::nav::PageKind::Yt(crate::youtube::YtPage::Search(name.clone())))),
             })
             .collect(),
     );
@@ -221,6 +223,11 @@ impl PageData {
 
 impl App {
     pub fn recap_action(self: &Arc<Self>, action: &str) -> bool {
+        if action == "story" {
+            let range = self.recap_range.lock().unwrap().clone();
+            self.story_open(&range);
+            return true;
+        }
         let Some(range) = action.strip_prefix("recap=") else { return false };
         *self.recap_range.lock().unwrap() = range.to_string();
         self.stats_flush();

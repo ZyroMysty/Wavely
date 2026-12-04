@@ -5,8 +5,9 @@ import { Icon, Icons } from "icons.slint";
 import { IconButton, SquareButton, PillButton, Slider, SearchField } from "controls.slint";
 import { ListView } from "std-widgets.slint";
 import { Page, PageView, PageRow, TrackRow, TrackLine, Card } from "page.slint";
+import { Story, StoryView, StoryItem, StorySource } from "story.slint";
 
-export { Theme, Page, PageRow, TrackRow, Card }
+export { Theme, Page, PageRow, TrackRow, Card, Story, StoryItem, StorySource }
 
 export struct NavItem {
     id: string,
@@ -1513,6 +1514,9 @@ export component AppWindow inherits Window {
             }
         }
     }
+
+    // Rückblick als Story (Vollbild)
+    if Story.open: StoryView { }
 
     // Meldung
     if Toast.visible: Rectangle {

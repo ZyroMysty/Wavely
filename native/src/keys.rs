@@ -25,6 +25,9 @@ const FADE_SECONDS: u64 = 8;
 impl App {
     /// Taste im Fenster (nicht in einem Textfeld). `key`: Zeichen oder „left“, „right“, „up“, „down“, „space“
     pub fn key_pressed(self: &Arc<Self>, key: &str, ctrl: bool, shift: bool) -> bool {
+        if self.story_is_open() {
+            return self.story_key(key);
+        }
         let position = self.state.lock().unwrap().position;
         let volume = self.state.lock().unwrap().volume;
         match (key, ctrl) {

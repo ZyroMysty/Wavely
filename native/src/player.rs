@@ -1,6 +1,9 @@
 //! Warteschlange und Wiedergabesteuerung (entspricht player.svelte.js).
 
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -123,6 +126,9 @@ pub fn gain(volume: f32, muted: bool) -> f32 {
     }
 }
 
+static LOAD_SEQ: AtomicU64 = AtomicU64::new(0);
+const SUPERSEDED: &str = "durch neueren Song ersetzt";
+
 /// Startet das Laden eines Songs im Hintergrund. Liefert die Generation über `engine.load`.
 /// Quelle: eigene Datei (lokal oder offline gespeichert), SoundCloud direkt, sonst YouTube-Stream
 /// (Spotify- und SoundCloud-Songs über den passenden YouTube-Song).
@@ -134,6 +140,10 @@ pub fn start_load(
 ) {
     let engine = app.engine.clone();
     let ytm: Arc<Ytm> = app.ytm.clone();
+    // Inzwischen ein anderer Song angefordert (z. B. Story beendet, schnell weitergeschaltet)?
+    // Dann diesen nicht mehr starten – sonst liefe er nach dem neueren los.
+    let seq = LOAD_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    let current = move || LOAD_SEQ.load(Ordering::SeqCst) == seq;
     engine.send(Command::Stop);
     let handle = app.rt.clone();
     let lufs = app.loudness.lock().unwrap().get(&format!("{}:{}", track.source, track.id)).copied();
@@ -147,11 +157,20 @@ pub fn start_load(
                 .or_else(|| app.offline.path_of(&track.id));
             if let Some(path) = &file_path {
                 let file = std::fs::File::open(path).map_err(|e| format!("Datei nicht lesbar: {e}"))?;
+                if !current() {
+                    return Err(SUPERSEDED.into());
+                }
                 let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).map(str::to_lowercase);
                 return Ok(engine.load(Box::new(file), ext, start_at, lufs));
             }
             if let Some(source) = app.soundcloud_source(&track).await {
+                if !current() {
+                    return Err(SUPERSEDED.into());
+                }
                 return Ok(engine.load(source.0, Some(source.1), start_at, lufs));
+            }
+            if !current() {
+                return Err(SUPERSEDED.into());
             }
             // Schon vorab geladen (Ende des vorigen Songs, siehe preload_next)?
             if start_at < 1.0 {
@@ -171,9 +190,15 @@ pub fn start_load(
             });
             // Das erste Stück blockierend holen – nicht im Tokio-Thread
             let source = tokio::task::spawn_blocking(move || HttpSource::open(fetch)).await.map_err(|e| e.to_string())??;
+            if !current() {
+                return Err(SUPERSEDED.into());
+            }
             Ok(engine.load(Box::new(source), hint, start_at, lufs))
         }
         .await;
+        if matches!(&result, Err(e) if e == SUPERSEDED) {
+            return;
+        }
         on_generation(result);
     });
 }
