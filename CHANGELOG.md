@@ -5,9 +5,6 @@ Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen w
 ## Unveröffentlicht
 - YouTube-Songs spielen wieder zuverlässig, auch direkt nach dem Start und nach längerer Pause: seit dem letzten yt-dlp-Update kam oft „Stream ist nicht verfügbar“
 - Verständlichere Meldung, wenn YouTube einen Song nicht freigibt
-- Wavely-Symbol im Infobereich neben der Uhr: Klick holt Wavely nach vorn, Rechtsklick öffnet ein Menü (Abspielen/Pause, Weiter, Zurück, Mini-Player, Öffnen, Beenden). Beim Drüberfahren zeigt es den laufenden Song
-- Fenster schließen beendet Wavely nicht mehr, die Musik läuft im Hintergrund weiter – beenden über Rechtsklick aufs Symbol → „Beenden“. Abschaltbar unter Einstellungen → Windows → „Beim Schließen im Hintergrund weiterlaufen“. „Minimiert starten“ startet Wavely dann nur als Symbol im Infobereich
-- Lokale Songs zeigen ihr Cover jetzt auch in der Windows-Medienanzeige (Lautstärke-Anzeige, Schnelleinstellungen, Sperrbildschirm)
 
 ## 1.0.2 – 2026-12-03
 - Fehler werden automatisch gemeldet (Fehlertext, Wavely-Version, laufender Song und offene Seite), damit sie schneller behoben werden können – abschaltbar unter Einstellungen → Über Wavely → „Fehler automatisch melden“
