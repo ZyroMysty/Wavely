@@ -110,7 +110,8 @@ impl VisitorDataCache {
 
     /// Fetch a new visitor data ID and store it in the cache
     pub async fn new_visitor_data(&self) -> Result<String, Error> {
-        let vd = self.fetch_visitor_data().await.unwrap();
+        // Wavely: ohne Internet nicht abstürzen (Release-Build bricht bei Panics ab)
+        let vd = self.fetch_visitor_data().await?;
 
         self.inner
             .req_counter

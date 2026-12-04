@@ -36,6 +36,30 @@ fn host_hour() -> u32 {
     }
 }
 
+/// Heutiges Datum in Ortszeit: (Jahr, Monat, Tag)
+pub fn local_date() -> (u16, u16, u16) {
+    #[cfg(windows)]
+    {
+        let time = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        (time.wYear, time.wMonth, time.wDay)
+    }
+    #[cfg(not(windows))]
+    {
+        let days = crate::store::now_ms() / 86_400_000;
+        // Tage seit 1970 → Datum (UTC, „civil from days“)
+        let z = days as i64 + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+        (y as u16, m as u16, d as u16)
+    }
+}
+
 /// Uhrzeit „HH:MM“ in Ortszeit
 pub fn clock_time() -> String {
     #[cfg(windows)]
@@ -49,11 +73,11 @@ pub fn clock_time() -> String {
     }
 }
 
-fn key_of(t: &Track) -> String {
+pub(crate) fn key_of(t: &Track) -> String {
     format!("{}:{}", t.source, t.id)
 }
 
-fn first_artist(t: &Track) -> String {
+pub(crate) fn first_artist(t: &Track) -> String {
     t.artists
         .first()
         .map(|a| a.name.clone())
@@ -81,30 +105,13 @@ pub fn home_page(app: &Arc<App>) -> PageData {
     p.title(greeting());
     let history = app.history.lock().unwrap().clone();
 
-    // Weiterhören: zuletzt gehört ohne Wiederholungen
-    let mut seen = std::collections::HashSet::new();
-    let recent: Vec<Track> =
-        history.iter().map(|e| e.track.clone()).filter(|t| seen.insert(key_of(t))).take(8).collect();
-    if recent.is_empty() {
+    // Stimmungs-Knöpfe und „Weiterhören“ (Playlists, Alben, Radios und Songs mit Stelle)
+    crate::home::top_sections(app, &mut p);
+    if history.is_empty() {
         p.message("Hier erscheinen bald deine zuletzt gehörten Songs, deine Lieblingssongs und Mixes, die zu dir passen.");
-    } else {
-        p.heading("Weiterhören");
-        let start = p.tracks.len();
-        let cards = recent
-            .iter()
-            .enumerate()
-            .map(|(i, t)| CardData {
-                title: t.title.clone(),
-                subtitle: t.artist.clone().unwrap_or_default(),
-                art: t.artwork_url.clone(),
-                round: false,
-                target: Target::Track(start + i),
-            })
-            .collect();
-        // Songs gehören zur Seite (für „abspielen ab hier“), aber ohne eigene Zeilen
-        p.tracks.extend(recent);
-        p.cards(cards);
     }
+    // Tagesmixe und „Neu von deinen Künstlern“ (gespeichert, im Hintergrund erneuert)
+    crate::home::more_sections(app, &mut p);
 
     // Letzte 30 Tage: Top-Künstler (Mix) und Top-Songs
     let since = crate::store::now_ms().saturating_sub(30 * 24 * 60 * 60 * 1000);

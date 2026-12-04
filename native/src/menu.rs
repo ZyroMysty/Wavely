@@ -474,6 +474,11 @@ impl App {
 
     /// Song plus ähnliche Songs von YouTube Music
     pub fn start_radio(self: &Arc<Self>, seed: Track) {
+        self.start_radio_named(seed, None);
+    }
+
+    /// Radio starten und unter „Weiterhören“ merken (`title`: Name des Mixes, sonst „Radio: Song“)
+    pub fn start_radio_named(self: &Arc<Self>, seed: Track, title: Option<String>) {
         self.toast(&format!("Radio zu „{}“ wird gestartet…", seed.title), false);
         let app = self.clone();
         let again = seed.clone();
@@ -483,8 +488,15 @@ impl App {
                     if app.hide_ai() {
                         radio = ytm::hide_ai(&app.ytm, radio).await;
                     }
+                    let key = format!("radio:{}:{}", seed.source, seed.id);
+                    let subtitle = if title.is_some() { "Mix" } else { "Radio" }.to_string();
+                    let art = seed.artwork_url.clone();
+                    let title = title.unwrap_or_else(|| format!("Radio: {}", seed.title));
                     let list: Vec<Track> = std::iter::once(seed).chain(radio.into_iter().map(Track::from)).collect();
-                    let _ = slint::invoke_from_event_loop(move || app.play_list(list, 0));
+                    let _ = slint::invoke_from_event_loop(move || {
+                        app.play_list(list, 0);
+                        app.remember_context(key, title, subtitle, art);
+                    });
                 }
                 Err(e) => {
                     let a = app.clone();
