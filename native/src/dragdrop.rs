@@ -119,6 +119,28 @@ impl App {
     }
 
     pub fn playlist_insert(self: &Arc<Self>, id: &str, at: usize, tracks: Vec<Track>) {
+        // Derselbe Song aus einer anderen Quelle schon drin: wie beim Hinzufügen übers Menü erst nachfragen
+        if let [track] = tracks.as_slice() {
+            if self.settings.lock().unwrap().detect_duplicates {
+                let playlists = self.playlists.lock().unwrap();
+                let exact = playlists.get(id).is_some_and(|p| p.items.iter().any(|i| crate::dedupe::same_entry(&i.track, track)));
+                let found = playlists.get(id).and_then(|p| {
+                    let other = crate::dedupe::find_other(track, p.items.iter().map(|i| &i.track))?;
+                    Some((p.name.clone(), other.clone()))
+                });
+                drop(playlists);
+                if let (Some((name, other)), false) = (found, exact) {
+                    let message = format!(
+                        "„{}“ ist schon in „{name}“ („{}“, {}).",
+                        track.title,
+                        other.title,
+                        crate::dedupe::source_label(&other.source)
+                    );
+                    self.ask_duplicate(&format!("dup-add:{id}"), track.clone(), message, "Trotzdem hinzufügen");
+                    return;
+                }
+            }
+        }
         let (added, name) = {
             let mut playlists = self.playlists.lock().unwrap();
             let added = playlists.insert(id, at, tracks.clone());
