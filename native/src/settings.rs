@@ -352,8 +352,18 @@ fn full_page(app: &Arc<App>) -> PageData {
         p.toggle(
             "startMinimized",
             "Minimiert starten",
-            if autostart { "Beim automatischen Start nur in der Taskleiste, ohne Fenster in den Vordergrund zu holen" } else { "Wirkt, wenn „Mit Windows starten“ an ist" },
+            match (autostart, s.close_to_tray) {
+                (false, _) => "Wirkt, wenn „Mit Windows starten“ an ist",
+                (true, true) => "Beim automatischen Start nur als Symbol im Infobereich (neben der Uhr), ohne Fenster",
+                (true, false) => "Beim automatischen Start nur in der Taskleiste, ohne Fenster in den Vordergrund zu holen",
+            },
             s.start_minimized,
+        );
+        p.toggle(
+            "closeToTray",
+            "Beim Schließen im Hintergrund weiterlaufen",
+            "Das Fenster schließt, die Musik läuft weiter. Wavely bleibt als Symbol im Infobereich neben der Uhr – zum Beenden dort mit Rechtsklick auf „Beenden“",
+            s.close_to_tray,
         );
     }
 
@@ -642,6 +652,7 @@ impl App {
                 ("globalShortcuts", None) => s.global_shortcuts = !s.global_shortcuts,
                 ("miniMinimizesMain", None) => s.mini_minimizes_main = !s.mini_minimizes_main,
                 ("startMinimized", None) => s.start_minimized = !s.start_minimized,
+                ("closeToTray", None) => s.close_to_tray = !s.close_to_tray,
                 ("autoUpdateCheck", None) => s.auto_update_check = !s.auto_update_check,
                 ("errorReports", None) => s.error_reports = !s.error_reports,
                 ("testChannel", None) => s.test_channel = !s.test_channel,

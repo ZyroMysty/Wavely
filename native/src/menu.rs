@@ -180,6 +180,13 @@ impl App {
                 let app = self.clone();
                 slint::Timer::single_shot(std::time::Duration::from_millis(250), move || app.force_full_repaint());
             }
+            // Symbol im Infobereich
+            #[cfg(windows)]
+            "show" => self.bring_to_front(),
+            #[cfg(windows)]
+            "mini" => self.open_mini_player(),
+            #[cfg(windows)]
+            "quit" => self.quit(),
             "like" => {
                 let track = self.state.lock().unwrap().current().cloned();
                 if let Some(track) = track {

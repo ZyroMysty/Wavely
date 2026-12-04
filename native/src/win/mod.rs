@@ -6,6 +6,7 @@ pub mod media;
 pub mod mini;
 pub mod web;
 pub mod taskbar;
+pub mod tray;
 
 use std::sync::OnceLock;
 
@@ -42,7 +43,33 @@ pub fn init(window: &slint::Window, on_action: impl Fn(&str) + Send + Sync + 'st
     }
     media::init(hwnd);
     taskbar::init(hwnd);
+    tray::init();
     // Taskleisten-Symbol aus der exe (enthält eigene Fassungen für kleine Größen) statt des
     // herunterskalierten großen Logos, das Slint setzt
     unsafe { mini::set_icon(hwnd) };
+}
+
+/// Hauptfenster verstecken (läuft im Infobereich weiter). Slint merkt davon nichts, das Fenster
+/// bleibt bestehen – Mediensteuerung und Taskleisten-Buttons hängen an diesem Fenster.
+pub fn hide_main(window: &slint::Window) {
+    if let Some(hwnd) = hwnd(window) {
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(hwnd, windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
+        }
+    }
+}
+
+/// Ist das Hauptfenster gerade versteckt (nur im Infobereich)?
+pub fn main_hidden(window: &slint::Window) -> bool {
+    hwnd(window).is_some_and(|hwnd| !unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd) }.as_bool())
+}
+
+/// Hauptfenster zeigen und nach vorn holen (aus dem Infobereich oder minimiert)
+pub fn show_main(window: &slint::Window) {
+    use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW};
+    let Some(hwnd) = hwnd(window) else { return };
+    unsafe {
+        let _ = ShowWindow(hwnd, if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
+        let _ = SetForegroundWindow(hwnd);
+    }
 }

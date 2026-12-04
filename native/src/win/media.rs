@@ -12,7 +12,7 @@ use windows::{
         MediaPlaybackStatus, MediaPlaybackType, SystemMediaTransportControls, SystemMediaTransportControlsButton,
         SystemMediaTransportControlsButtonPressedEventArgs,
     },
-    Storage::Streams::RandomAccessStreamReference,
+    Storage::Streams::{DataWriter, InMemoryRandomAccessStream, RandomAccessStreamReference},
     Win32::{Foundation::HWND, System::WinRT::ISystemMediaTransportControlsInterop},
 };
 
@@ -24,8 +24,14 @@ pub struct MediaInfo {
     pub title: Option<String>,
     pub artist: Option<String>,
     pub album: Option<String>,
-    /// Nur http(s)-Adressen; Windows lädt das Bild selbst
+    /// Bild-Adresse des Songs: http(s) lädt Windows selbst; alles andere (lokale Cover) kommt
+    /// als Bilddaten über `set_cover` nach
     pub artwork_url: Option<String>,
+}
+
+/// Adresse, die Windows selbst laden kann
+pub fn is_web_url(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
 }
 
 struct Media {
@@ -76,24 +82,28 @@ pub fn init(hwnd: HWND) {
     }
 }
 
-/// Neuen Stand an Windows melden (im UI-Thread)
-pub fn update(info: MediaInfo) {
-    {
-        MEDIA.with(|m| {
-            let mut m = m.borrow_mut();
-            let Some(media) = m.as_mut() else { return };
-            if media.info == info {
-                return;
-            }
-            let metadata_changed = media.info.title != info.title
-                || media.info.artist != info.artist
-                || media.info.album != info.album
-                || media.info.artwork_url != info.artwork_url
-                || media.info.has_track != info.has_track;
-            let _ = apply(&media.controls, &info, metadata_changed);
-            media.info = info;
-        });
-    }
+/// Neuen Stand an Windows melden (im UI-Thread). Gibt die Cover-Adresse zurück, deren Bilddaten
+/// jetzt über `set_cover` nachgereicht werden sollen (neues lokales Cover), sonst `None`.
+pub fn update(info: MediaInfo) -> Option<String> {
+    MEDIA.with(|m| {
+        let mut m = m.borrow_mut();
+        let media = m.as_mut()?;
+        if media.info == info {
+            return None;
+        }
+        let metadata_changed = media.info.title != info.title
+            || media.info.artist != info.artist
+            || media.info.album != info.album
+            || media.info.artwork_url != info.artwork_url
+            || media.info.has_track != info.has_track;
+        let _ = apply(&media.controls, &info, metadata_changed);
+        let wanted = (metadata_changed && info.has_track)
+            .then(|| info.artwork_url.clone())
+            .flatten()
+            .filter(|url| !is_web_url(url));
+        media.info = info;
+        wanted
+    })
 }
 
 fn apply(controls: &SystemMediaTransportControls, info: &MediaInfo, metadata_changed: bool) -> windows::core::Result<()> {
@@ -115,12 +125,41 @@ fn apply(controls: &SystemMediaTransportControls, info: &MediaInfo, metadata_cha
     music.SetTitle(&HSTRING::from(info.title.as_deref().unwrap_or("")))?;
     music.SetArtist(&HSTRING::from(info.artist.as_deref().unwrap_or("")))?;
     music.SetAlbumTitle(&HSTRING::from(info.album.as_deref().unwrap_or("")))?;
+    // Lokale Cover: erst ohne Bild melden, die Bilddaten kommen über `set_cover`
     let thumbnail = info
         .artwork_url
         .as_deref()
-        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+        .filter(|url| is_web_url(url))
         .and_then(|url| Uri::CreateUri(&HSTRING::from(url)).ok())
         .and_then(|uri| RandomAccessStreamReference::CreateFromUri(&uri).ok());
     updater.SetThumbnail(thumbnail.as_ref())?;
     updater.Update()
+}
+
+/// Bilddaten (PNG/JPEG) für ein Cover, das Windows nicht selbst laden kann (lokale Dateien).
+/// Wird nur übernommen, wenn `url` noch das Cover des aktuellen Songs ist (im UI-Thread).
+pub fn set_cover(url: &str, bytes: &[u8]) {
+    MEDIA.with(|m| {
+        let m = m.borrow();
+        let Some(media) = m.as_ref() else { return };
+        if !media.info.has_track || media.info.artwork_url.as_deref() != Some(url) {
+            return;
+        }
+        let result = (|| -> windows::core::Result<()> {
+            let stream = InMemoryRandomAccessStream::new()?;
+            let writer = DataWriter::CreateDataWriter(&stream)?;
+            writer.WriteBytes(bytes)?;
+            writer.StoreAsync()?.join()?;
+            writer.FlushAsync()?.join()?;
+            // Strom gehört danach allein dem Bild (sonst schließt der Writer ihn beim Aufräumen)
+            writer.DetachStream()?;
+            stream.Seek(0)?;
+            let updater = media.controls.DisplayUpdater()?;
+            updater.SetThumbnail(&RandomAccessStreamReference::CreateFromStream(&stream)?)?;
+            updater.Update()
+        })();
+        if let Err(e) = result {
+            eprintln!("Mediensteuerung: Cover nicht übernommen: {e}");
+        }
+    });
 }

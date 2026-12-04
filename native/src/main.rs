@@ -31,6 +31,8 @@ mod spotify_engine;
 mod spotify_view;
 mod store;
 mod together;
+#[cfg(windows)]
+mod tray_ui;
 mod instance;
 mod wavely;
 mod youtube;
@@ -274,14 +276,20 @@ impl App {
             // Windows: Medientasten-Overlay und Taskleisten-Buttons
             #[cfg(windows)]
             {
-                win::media::update(win::media::MediaInfo {
+                let local_cover = win::media::update(win::media::MediaInfo {
                     has_track,
                     playing,
                     title: has_track.then(|| p.get_title().to_string()),
                     artist: has_track.then(|| p.get_artist().to_string()),
                     album: None,
-                    artwork_url: art_url.clone().filter(|u| u.starts_with("http")),
+                    artwork_url: art_url.clone().filter(|u| !u.is_empty()),
                 });
+                // Lokale Cover kann Windows nicht selbst laden: Bild verkleinert nachreichen
+                // (Sperrbildschirm, Medienkachel)
+                if let Some(url) = local_cover {
+                    app.load_media_cover(url);
+                }
+                win::tray::update(has_track, playing, &p.get_title(), &p.get_artist());
                 win::taskbar::update(win::taskbar::TaskbarState { has_track, playing, liked: can_like.then_some(liked) });
                 app.sync_mini();
             }
@@ -1322,6 +1330,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         instance::listen(move |args| {
             let a = a.clone();
             let _ = slint::invoke_from_event_loop(move || {
+                #[cfg(windows)]
+                a.bring_to_front();
+                #[cfg(not(windows))]
                 if let Some(ui) = a.ui.upgrade() {
                     ui.window().set_minimized(false);
                     let _ = ui.show();
@@ -1339,12 +1350,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Automatischer Start mit Windows: minimiert, wenn so eingestellt
     let autostarted = std::env::args().any(|a| a == "--autostart");
     if autostarted && app.settings.lock().unwrap().start_minimized {
-        let weak = ui.as_weak();
+        let a = app.clone();
+        // Fenster-Handle gibt es erst nach dem Start der Ereignisschleife
         slint::Timer::single_shot(std::time::Duration::from_millis(100), move || {
-            if let Some(ui) = weak.upgrade() {
+            #[cfg(windows)]
+            a.start_in_background();
+            #[cfg(not(windows))]
+            if let Some(ui) = a.ui.upgrade() {
                 ui.window().set_minimized(true);
             }
         });
+    }
+    // Fenster schließen: im Infobereich weiterlaufen (Einstellung)
+    #[cfg(windows)]
+    {
+        let a = app.clone();
+        ui.window().on_close_requested(move || a.close_requested());
     }
 
     // Das Fenster entsteht erst, wenn die Ereignisschleife läuft
@@ -1357,8 +1378,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let handler = a.clone();
             win::init(ui.window(), move |action| {
                 // Testfenster: Medientasten und Tastenkürzel gehören der echten App – sonst startet
-                // ein Tastendruck im Testfenster unbemerkt die Wiedergabe (landet im Verlauf)
-                if testing && !matches!(action, "repaint" | "restored") {
+                // ein Tastendruck im Testfenster unbemerkt die Wiedergabe (landet im Verlauf).
+                // Fenster zeigen/beenden über das eigene Infobereich-Symbol geht.
+                if testing && !matches!(action, "repaint" | "restored" | "show" | "quit") {
                     return;
                 }
                 let a = handler.clone();
@@ -1370,7 +1392,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     slint::run_event_loop()?;
     #[cfg(windows)]
-    win::mini::close_player();
+    {
+        win::mini::close_player();
+        win::tray::remove();
+    }
     app.stats_flush();
     app.save_resume();
     // Raum verlassen (Gäste informieren)

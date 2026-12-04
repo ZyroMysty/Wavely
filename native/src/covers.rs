@@ -81,6 +81,9 @@ impl Covers {
             let path = path.to_string();
             return tokio::task::spawn_blocking(move || crate::services::library::cover_bytes(&path).map(|(d, _)| d)).await.ok()?;
         }
+        if let Some(path) = url.strip_prefix("file://") {
+            return tokio::fs::read(path).await.ok();
+        }
         Some(self.http.get(url).send().await.ok()?.bytes().await.ok()?.to_vec())
     }
 }
