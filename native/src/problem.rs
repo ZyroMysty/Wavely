@@ -51,6 +51,19 @@ impl Cause {
         }
     }
 
+    /// Ganz kurz für die Player-Leiste (unter dem Songtitel)
+    pub fn short(self, service: &str) -> String {
+        match self {
+            Cause::Offline => "Kein Internet – WLAN prüfen".into(),
+            Cause::Refused => format!("{service} blockt gerade – später nochmal versuchen"),
+            Cause::Unavailable => "Nicht verfügbar oder in deinem Land gesperrt".into(),
+            Cause::AgeRestricted => "Ab 18 – bei YouTube Music anmelden".into(),
+            Cause::LoginExpired => format!("Anmeldung bei {service} abgelaufen"),
+            Cause::ServiceDown => format!("{service} nicht erreichbar – später nochmal"),
+            Cause::Other => "Konnte nicht geladen werden – nochmal versuchen".into(),
+        }
+    }
+
     /// Kennung für den Fehlerbericht und die Admin-Übersicht
     pub fn id(self) -> &'static str {
         match self {

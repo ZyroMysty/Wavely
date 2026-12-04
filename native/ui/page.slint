@@ -354,6 +354,7 @@ export component PageView inherits Rectangle {
                 : row.kind == "bars" ? 130px
                 : row.kind == "login" ? (login-mode == "register" ? 300px : 250px) + (row.subtext != "" ? 30px : 0px)
                 : row.kind == "account" ? (account-confirm ? 316px : 210px)
+                : row.kind == "report" ? 182px
                 : 40px;
 
             if row.kind == "hero": HorizontalLayout {
@@ -997,6 +998,75 @@ export component PageView inherits Rectangle {
                                 primary: false;
                                 text: "Passwort vergessen";
                                 clicked => { Page.reset-password(login-email); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Admins: zusammengefasster Fehlerbericht (Anzahl, Meldung, Details, Knöpfe)
+            if row.kind == "report": HorizontalLayout {
+                padding-left: root.side-padding;
+                padding-right: root.side-padding;
+                padding-bottom: 8px;
+                Rectangle {
+                    background: Theme.surface;
+                    border-radius: Theme.radius;
+                    VerticalLayout {
+                        padding: 14px;
+                        padding-left: 18px;
+                        padding-right: 18px;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Text {
+                                text: row.number + "×";
+                                color: Theme.accent;
+                                font-weight: 700;
+                                font-size: 16px;
+                                vertical-alignment: top;
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: row.text;
+                                color: Theme.text;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                                overflow: elide;
+                                height: 38px;
+                            }
+                            if row.label != "": Rectangle {
+                                y: 0;
+                                height: 22px;
+                                width: badge.preferred-width + 16px;
+                                border-radius: 11px;
+                                background: row.label == "Erledigt" ? Theme.surface-2 : Theme.accent;
+                                badge := Text {
+                                    text: row.label;
+                                    color: row.label == "Erledigt" ? Theme.text-dim : #fff;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        Text {
+                            text: row.subtext;
+                            color: Theme.text-dim;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                            overflow: elide;
+                            height: 52px;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            for button[bi] in row.cards: PillButton {
+                                height: 32px;
+                                primary: bi == 0;
+                                text: button.title;
+                                clicked => { Page.action(button.id); }
                             }
                         }
                     }

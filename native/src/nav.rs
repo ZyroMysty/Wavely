@@ -19,6 +19,8 @@ pub enum PageKind {
     Recap,
     Offline,
     OfflineCollection(String),
+    /// Admins: Fehlerberichte (Einstellungen → Über Wavely)
+    ErrorReports,
     /// Noch nicht nachgebaute Ansicht
     Placeholder(&'static str),
 }
@@ -225,6 +227,10 @@ impl App {
                 let data = crate::settings::page(self);
                 self.set_page(data, back, false);
             }
+            PageKind::ErrorReports => {
+                let data = crate::admin_errors::page(self);
+                self.set_page(data, back, false);
+            }
             PageKind::Placeholder(title) => {
                 let mut data = pages::PageData::default();
                 data.title(title);
@@ -346,6 +352,10 @@ impl App {
     pub fn refresh_page(self: &Arc<Self>) {
         let view = self.current_view();
         let page = self.current_page().unwrap_or_else(|| root_of(&view));
+        if matches!(page, PageKind::ErrorReports) {
+            self.page_action("errors-reload");
+            return;
+        }
         if matches!(page, PageKind::Local) {
             // Lokale Musik: Ordner neu einlesen
             self.page_action("local-refresh");

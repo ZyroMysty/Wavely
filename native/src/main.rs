@@ -500,7 +500,7 @@ impl App {
                         "" => "YouTube",
                         service => service,
                     };
-                    s.error = Some(problem.cause.hint(service));
+                    s.error = Some(problem.cause.short(service));
                     s.error_retry = problem.cause.retryable();
                 }
                 problem.report_with("wiedergabe", context);
@@ -820,8 +820,8 @@ impl App {
                     problem.report_with("wiedergabe", context);
                     // Ohne bekannte Ursache: einfacher Satz statt „Etwas ist schiefgelaufen“
                     s.error = Some(match problem.cause {
-                        crate::problem::Cause::Other => "Konnte nicht abgespielt werden – nochmal versuchen oder einen anderen Song wählen.".into(),
-                        cause => cause.hint(match crate::problem::service_of(&message) {
+                        crate::problem::Cause::Other => "Konnte nicht abgespielt werden".into(),
+                        cause => cause.short(match crate::problem::service_of(&message) {
                             "" => "YouTube",
                             service => service,
                         }),
@@ -829,7 +829,7 @@ impl App {
                     s.error_retry = problem.cause.retryable();
                     let more = s.index.is_some_and(|i| i + 1 < s.queue.len());
                     if s.error_streak >= 3 {
-                        s.error = Some("Mehrere Songs hintereinander gingen nicht – Wiedergabe angehalten. Internet prüfen und nochmal versuchen.".into());
+                        s.error = Some("Mehrere Songs gingen nicht – angehalten".into());
                         s.error_retry = true;
                         s.error_streak = 0;
                         false
@@ -1508,6 +1508,29 @@ fn run_test_steps(app: Arc<App>, steps: String) {
                 }
             }
             "confirm" => app.dialog_confirm(arg.to_string()),
+            // Fehler-Anzeigen prüfen (ohne echtes Netzproblem)
+            "toast-problem" => {
+                app.toast_problem_retry("test", "Die Suche hat nicht geklappt", arg, Some(|| eprintln!("[test] Erneut versuchen")));
+            }
+            "player-error" => {
+                {
+                    let mut s = app.state.lock().unwrap();
+                    s.queue = vec![Track { id: "test".into(), title: "Testsong".into(), source: "youtube".into(), ..Default::default() }];
+                    s.index = Some(0);
+                    let problem = crate::problem::Problem::quick("", arg);
+                    s.error = Some(problem.cause.short("YouTube"));
+                    s.error_retry = problem.cause.retryable();
+                }
+                app.sync_player();
+            }
+            "page-error" => {
+                let mut p = pages::PageData::default();
+                p.title("Suche");
+                p.error("YouTube", "Die Suche hat nicht geklappt", arg);
+                let a = app.clone();
+                app.ui(move |ui| pages::show(&a, ui, &p));
+            }
+            "admin-demo" => crate::admin_errors::demo(&app),
             "ytdebug" => {
                 let a = app.clone();
                 app.rt.spawn(async move {

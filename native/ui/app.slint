@@ -752,9 +752,6 @@ component PlayerBar inherits Rectangle {
                     color: Player.error != "" ? Theme.accent : artist-touch.has-hover ? Theme.text : Theme.text-dim;
                     font-size: 13px;
                     overflow: elide;
-                    // Fehler: bis zu zwei Zeilen
-                    wrap: Player.error != "" ? word-wrap : no-wrap;
-                    max-height: Player.error != "" ? 34px : 100px;
                     artist-touch := TouchArea {
                         enabled: Player.error == "" && !Player.loading && Player.has-track;
                         mouse-cursor: pointer;

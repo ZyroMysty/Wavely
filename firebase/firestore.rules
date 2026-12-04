@@ -5,6 +5,11 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // Admin = es gibt admins/{UID} (von Hand in der Konsole angelegt)
+    function isAdmin() {
+      return request.auth != null && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
     // Eigene Daten (Verlauf, Rückblick, Wavely-Playlists): nur der angemeldete Nutzer selbst
     match /users/{uid}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
@@ -24,8 +29,8 @@ service cloud.firestore {
     }
 
     // Fehlerberichte (automatisch aus Wavely, abschaltbar): jeder darf einen anlegen, auch ohne Konto.
-    // Mit Konto nur unter der eigenen UID. Lesen und löschen kann sie niemand über die App – nur du in
-    // der Firebase-Konsole (die Konsole gilt als Admin und ist von diesen Regeln nicht betroffen).
+    // Mit Konto nur unter der eigenen UID. Lesen dürfen nur Admins (Übersicht „Fehlerberichte“ unter
+    // Einstellungen → Über Wavely); ändern und löschen geht nur in der Firebase-Konsole.
     match /errors/{id} {
       allow create: if request.resource.data.keys().hasOnly(['area', 'message', 'context', 'version', 'system', 'uid', 'createdAt'])
         && request.resource.data.area is string
@@ -35,7 +40,16 @@ service cloud.firestore {
         && request.resource.data.message.size() <= 2000
         && (!('context' in request.resource.data) || (request.resource.data.context is string && request.resource.data.context.size() <= 500))
         && (request.resource.data.uid == null || (request.auth != null && request.resource.data.uid == request.auth.uid));
-      allow read, update, delete: if false;
+      allow read: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    // Admins: Fehler als erledigt markieren (Schlüssel = zusammengefasste Meldung)
+    match /errorStatus/{key} {
+      allow read, delete: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['key', 'resolvedAt', 'version'])
+        && request.resource.data.key == key;
     }
 
     // Admins (bekommen Testversionen): Dokument admins/{UID} von Hand in der Konsole anlegen.
