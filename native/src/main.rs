@@ -1523,6 +1523,23 @@ fn run_test_steps(app: Arc<App>, steps: String) {
                 }
             }
             "panel" => app.toggle_panel(arg),
+            // Abschlussbild der Story als PNG speichern (wie „Bild speichern“, ohne Dateiauswahl)
+            "storycard" => match app.story_card_image() {
+                Some(img) => {
+                    let _ = img.save(arg);
+                }
+                None => eprintln!("[test] kein Abschlussbild"),
+            },
+            // Wiedergabe-Zustand ausgeben
+            "state" => {
+                let s = app.state.lock().unwrap();
+                let title = s.current().map(|t| t.title.clone()).unwrap_or_default();
+                eprintln!("[test] Song „{title}“ ({} in der Warteschlange), spielt={}, lädt={}, bei {:.0} s", s.queue.len(), s.playing, s.loading, s.position);
+            }
+            // Taste drücken (z. B. key=right, key=esc)
+            "key" => {
+                app.key_pressed(if arg == "esc" { "\u{1b}" } else { arg }, false, false);
+            }
             "dump" => {
                 for (i, r) in app.page.lock().unwrap().rows.iter().enumerate() {
                     eprintln!("[test] Zeile {i}: {} {:?} ({} Kacheln)", r.kind, r.text, r.cards.len());

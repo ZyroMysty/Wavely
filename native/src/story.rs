@@ -177,7 +177,7 @@ pub fn texts(stats: &Stats, range: Range, now: u64, offset: i64) -> Texts {
     let (artist_value, artist_extra) = match stats.top_artists.first() {
         Some(a) => (
             format!("{} Minuten", fmt(a.seconds / 60)),
-            format!("{} · {} % deiner Hörzeit", plural(a.songs as u64, "Song", "verschiedene Songs"), (a.seconds * 100) / stats.seconds.max(1)),
+            format!("{} · {} deiner Hörzeit", plural(a.songs as u64, "Song", "verschiedene Songs"), percent(a.seconds, stats.seconds)),
         ),
         None => (String::new(), String::new()),
     };
@@ -217,6 +217,42 @@ pub fn texts(stats: &Stats, range: Range, now: u64, offset: i64) -> Texts {
         moment_kind,
         moment_text,
         playlist_name,
+    }
+}
+
+/// Ecken abrunden (`radius`: Anteil der Kantenlänge, 0,5 = Kreis). Der Software-Renderer schneidet
+/// Bilder nicht rund zu, darum gleich in den Pixeln (mit weicher Kante).
+pub fn rounded(image: slint::Image, radius: f32) -> slint::Image {
+    let Some(mut pixels) = image.to_rgba8() else { return image };
+    let (w, h) = (pixels.width() as usize, pixels.height() as usize);
+    round_corners(pixels.make_mut_bytes(), w, h, radius);
+    slint::Image::from_rgba8(pixels)
+}
+
+fn round_corners(bytes: &mut [u8], w: usize, h: usize, radius: f32) {
+    let r = radius * w.min(h) as f32;
+    if r < 0.5 {
+        return;
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let (cx, cy) = (px.clamp(r, w as f32 - r), py.clamp(r, h as f32 - r));
+            let distance = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
+            let coverage = (r - distance + 0.5).clamp(0.0, 1.0);
+            if coverage < 1.0 {
+                let a = &mut bytes[(y * w + x) * 4 + 3];
+                *a = (*a as f32 * coverage).round() as u8;
+            }
+        }
+    }
+}
+
+/// Anteil in Prozent; „unter 1 %“ statt „0 %“
+fn percent(part: u64, total: u64) -> String {
+    match (part * 100) / total.max(1) {
+        0 if part > 0 => "unter 1 %".to_string(),
+        p => format!("{p} %"),
     }
 }
 
@@ -351,7 +387,7 @@ impl App {
                 let share = *secs as f32 / total;
                 let entry = StorySource {
                     name: source_name(src).into(),
-                    label: format!("{} % · {} Min.", (secs * 100) / data.seconds.max(1), fmt(secs / 60)).into(),
+                    label: format!("{} · {} Min.", percent(*secs, data.seconds), fmt(secs / 60)).into(),
                     share,
                     start,
                     color: source_color(src),
@@ -364,17 +400,22 @@ impl App {
 
         // Listen mit Covern
         let id = |r: &StoryItem| r.title.clone();
-        let set = |r: &mut StoryItem, image| {
-            r.cover = image;
+        type Set = fn(&mut StoryItem, slint::Image);
+        let square: Set = |r, image| {
+            r.cover = rounded(image, 0.08);
             r.has_cover = true;
         };
-        let lists: [(Vec<StoryItem>, Vec<Option<String>>, u32, fn(&Story, ModelRc<StoryItem>)); 4] = [
-            (songs.clone(), fill.song_art.clone(), 128, |s, m| s.set_top_songs(m)),
-            (songs, fill.song_art.clone(), 192, |s, m| s.set_intro_covers(m)),
-            (artists, fill.artist_art.clone(), 128, |s, m| s.set_top_artists(m)),
-            (new_items, fill.new_art.clone(), 256, |s, m| s.set_new_artists(m)),
+        let round: Set = |r, image| {
+            r.cover = rounded(image, 0.5);
+            r.has_cover = true;
+        };
+        let lists: [(Vec<StoryItem>, Vec<Option<String>>, u32, Set, fn(&Story, ModelRc<StoryItem>)); 4] = [
+            (songs.clone(), fill.song_art.clone(), 128, square, |s, m| s.set_top_songs(m)),
+            (songs, fill.song_art.clone(), 192, square, |s, m| s.set_intro_covers(m)),
+            (artists, fill.artist_art.clone(), 128, round, |s, m| s.set_top_artists(m)),
+            (new_items, fill.new_art.clone(), 256, round, |s, m| s.set_new_artists(m)),
         ];
-        for (items, urls, size, put) in lists {
+        for (items, urls, size, set, put) in lists {
             let model = Rc::new(VecModel::from(items));
             put(&s, ModelRc::from(model.clone()));
             let urls = urls.into_iter().enumerate().filter_map(|(i, u)| u.map(|u| (i, u))).collect();
@@ -382,12 +423,12 @@ impl App {
         }
 
         // Große Bilder
-        let singles: [(Option<String>, fn(&Story) -> StoryItem, fn(&Story, StoryItem)); 3] = [
-            (fill.song_art.first().cloned().flatten(), |s| s.get_song(), |s, i| s.set_song(i)),
-            (fill.artist_art.first().cloned().flatten(), |s| s.get_artist(), |s, i| s.set_artist(i)),
-            (fill.moment_art.clone(), |s| s.get_moment(), |s, i| s.set_moment(i)),
+        let singles: [(Option<String>, f32, fn(&Story) -> StoryItem, fn(&Story, StoryItem)); 3] = [
+            (fill.song_art.first().cloned().flatten(), 0.05, |s| s.get_song(), |s, i| s.set_song(i)),
+            (fill.artist_art.first().cloned().flatten(), 0.5, |s| s.get_artist(), |s, i| s.set_artist(i)),
+            (fill.moment_art.clone(), 0.05, |s| s.get_moment(), |s, i| s.set_moment(i)),
         ];
-        for (url, get, put) in singles {
+        for (url, radius, get, put) in singles {
             let Some(url) = url else { continue };
             let app = self.clone();
             self.covers.load(self, url, 480, move |image| {
@@ -397,7 +438,7 @@ impl App {
                 let Some(ui) = app.ui.upgrade() else { return };
                 let s = ui.global::<Story>();
                 let mut item = get(&s);
-                item.cover = image;
+                item.cover = rounded(image, radius);
                 item.has_cover = true;
                 put(&s, item);
             });
@@ -609,7 +650,7 @@ impl App {
     // --- Abschluss ----------------------------------------------------------
 
     /// Abschlussbild als Pixel (im UI-Thread)
-    fn story_card_image(self: &Arc<Self>) -> Option<image::RgbaImage> {
+    pub fn story_card_image(self: &Arc<Self>) -> Option<image::RgbaImage> {
         let ui = self.ui.upgrade()?;
         let s = ui.global::<Story>();
         s.set_capturing(true);
@@ -793,6 +834,17 @@ mod tests {
         let year = texts(&data, Range::Year, NOW, 0);
         assert_eq!(year.intro, "Dein Jahr 2026 in Wavely – bis heute");
         assert_eq!(year.playlist_name, "Dein Sound · 2026");
+    }
+
+    #[test]
+    fn corners_become_transparent() {
+        let mut px = vec![255u8; 10 * 10 * 4];
+        round_corners(&mut px, 10, 10, 0.5);
+        assert_eq!(px[3], 0, "Ecke durchsichtig");
+        assert_eq!(px[(5 * 10 + 5) * 4 + 3], 255, "Mitte bleibt");
+        assert_eq!(percent(0, 100), "0 %");
+        assert_eq!(percent(1, 1000), "unter 1 %");
+        assert_eq!(percent(25, 100), "25 %");
     }
 
     #[test]

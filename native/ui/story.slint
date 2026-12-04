@@ -536,46 +536,50 @@ component EndSlide inherits Slide {
         height: ch;
         opacity: root.t;
         border-radius: Story.capturing ? 0px : 22px * k;
-        background: @linear-gradient(160deg, Story.colors[Story.slides.length - 1].brighter(0.25) 0%, Story.colors[Story.slides.length - 1].darker(0.45) 100%);
-        clip: true;
+        border-width: Story.capturing ? 0px : 1px;
+        border-color: #ffffff30;
+        background: Story.colors[Story.slides.length - 1].darker(0.35);
         VerticalLayout {
-            padding: 26px * k;
-            spacing: 12px * k;
+            padding: 28px * k;
+            spacing: 16px * k;
             HorizontalLayout {
-                spacing: 10px * k;
-                Text { text: Story.intro-title; color: #fff; font-size: 26px * k; font-weight: 800; }
+                Text { text: Story.intro-title; color: #fff; font-size: 30px * k; font-weight: 800; }
                 Rectangle { horizontal-stretch: 1; }
-                Text { text: Story.range-short; color: #ffffffcc; font-size: 16px * k; font-weight: 600; vertical-alignment: center; }
+                Text { text: Story.range-short; color: #ffffffcc; font-size: 17px * k; font-weight: 600; vertical-alignment: center; }
             }
             HorizontalLayout {
-                spacing: 16px * k;
-                StoryCover { item: Story.song; size: 120px * k; }
+                spacing: 18px * k;
+                StoryCover { item: Story.song; size: 168px * k; }
                 VerticalLayout {
                     alignment: center;
                     spacing: 2px * k;
-                    Text { text: "Minuten gehört"; color: #ffffffb3; font-size: 14px * k; }
-                    Text { text: StoryFmt.fmt(Story.minutes); color: #fff; font-size: 40px * k; font-weight: 800; }
-                    Text { text: "Hörtyp"; color: #ffffffb3; font-size: 14px * k; }
-                    Text { text: Story.type-title; color: #fff; font-size: 20px * k; font-weight: 700; overflow: elide; }
+                    Text { text: "Minuten gehört"; color: #ffffffb3; font-size: 15px * k; }
+                    Text { text: StoryFmt.fmt(Story.minutes); color: #fff; font-size: 46px * k; font-weight: 800; }
+                    Rectangle { height: 8px * k; }
+                    Text { text: "Hörtyp"; color: #ffffffb3; font-size: 15px * k; }
+                    Text { text: Story.type-title; color: #fff; font-size: 22px * k; font-weight: 700; overflow: elide; }
                 }
             }
             HorizontalLayout {
                 spacing: 16px * k;
                 vertical-stretch: 1;
-                for list[li] in [{ title: "Top-Songs", items: Story.top-songs }, { title: "Top-Künstler", items: Story.top-artists }]: VerticalLayout {
-                    horizontal-stretch: 1;
-                    width: (cw - 52px * k - 16px * k) / 2;
-                    spacing: 6px * k;
+                for list[li] in [{ title: "Top-Songs", items: Story.top-songs, round: false }, { title: "Top-Künstler", items: Story.top-artists, round: true }]: VerticalLayout {
+                    width: (cw - 56px * k - 16px * k) / 2;
+                    spacing: 9px * k;
                     alignment: start;
-                    Text { text: list.title; color: #ffffffb3; font-size: 14px * k; font-weight: 600; }
+                    Text { text: list.title; color: #ffffffb3; font-size: 15px * k; font-weight: 600; }
                     for item[i] in list.items: HorizontalLayout {
-                        spacing: 6px * k;
-                        Text { width: 16px * k; text: "\{i + 1}"; color: #fff; font-size: 15px * k; font-weight: 800; }
-                        Text { horizontal-stretch: 1; text: item.title; color: #fff; font-size: 15px * k; overflow: elide; }
+                        spacing: 8px * k;
+                        height: 46px * k;
+                        Text { width: 14px * k; text: "\{i + 1}"; color: #fff; font-size: 15px * k; font-weight: 800; vertical-alignment: center; }
+                        StoryCover { y: 2px * k; item: item; size: 34px * k; round: list.round; }
+                        Text { horizontal-stretch: 1; text: item.title; color: #fff; font-size: 15px * k; overflow: elide; vertical-alignment: center; }
                     }
                 }
             }
-            Text { text: "Wavely"; color: #ffffffb3; font-size: 14px * k; font-weight: 700; }
+            HorizontalLayout {
+                Text { text: "Erstellt mit Wavely"; color: #ffffff99; font-size: 13px * k; font-weight: 600; }
+            }
         }
     }
     if !Story.capturing: HorizontalLayout {

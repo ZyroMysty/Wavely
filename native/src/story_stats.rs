@@ -402,6 +402,10 @@ pub fn cover_color(pixels: &[u8]) -> Option<(u8, u8, u8)> {
     }
     let best = bins.iter().max_by(|a, b| a.3.total_cmp(&b.3))?;
     let (h, s, _) = hsv(best.0 / best.3, best.1 / best.3, best.2 / best.3);
+    // Schwarzweiß-Cover: lieber eine Ersatzfarbe als Grau
+    if s < 0.15 {
+        return None;
+    }
     // Dunkel und satt genug für weiße Schrift
     let (r, g, b) = rgb(h, s.clamp(0.0, 0.85), 0.42);
     Some(((r * 255.0).round() as u8, (g * 255.0).round() as u8, (b * 255.0).round() as u8))
@@ -683,5 +687,6 @@ mod tests {
         assert!(r > g && r > b, "rot erwartet: {r},{g},{b}");
         assert!(r <= 110, "zu hell für weiße Schrift: {r}");
         assert!(cover_color(&[0, 0, 0, 0]).is_none());
+        assert!(cover_color(&[200, 200, 200, 255, 20, 20, 20, 255]).is_none(), "grau → Ersatzfarbe");
     }
 }
