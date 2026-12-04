@@ -3,6 +3,8 @@
 Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen wird daraus der Abschnitt der neuen Version; dessen Text zeigt Wavely im Update-Hinweis an.
 
 ## Unveröffentlicht
+- YouTube-Songs spielen wieder zuverlässig, auch direkt nach dem Start und nach längerer Pause: seit dem letzten yt-dlp-Update kam oft „Stream ist nicht verfügbar“
+- Verständlichere Meldung, wenn YouTube einen Song nicht freigibt
 
 ## 1.0.2 – 2026-12-03
 - Fehler werden automatisch gemeldet (Fehlertext, Wavely-Version, laufender Song und offene Seite), damit sie schneller behoben werden können – abschaltbar unter Einstellungen → Über Wavely → „Fehler automatisch melden“

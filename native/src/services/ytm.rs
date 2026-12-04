@@ -143,10 +143,10 @@ impl Ytm {
 
     /// Lädt `len` Bytes der Audiodatei ab `start`. Ergebnis: Daten und Gesamtgröße.
     pub async fn fetch(&self, id: &str, start: u64, len: u64) -> Result<(Vec<u8>, u64), String> {
-        // Beim zweiten Versuch eine frische URL holen (abgelaufen oder gesperrt), beim dritten
-        // ohne Premium – YouTube sperrt angemeldete Stream-Adressen manchmal trotzdem
+        // Ab dem zweiten Versuch eine frische URL ohne Premium holen (abgelaufen oder gesperrt):
+        // Mit Anmeldung nimmt yt-dlp den TV-Client, dessen Adressen Wavely selbst nicht laden darf
         for attempt in 0..3 {
-            if attempt == 2 {
+            if attempt == 1 {
                 self.ytdlp.mark_premium_failed();
             }
             let info = self.stream_info(id, attempt > 0).await?;
@@ -171,7 +171,7 @@ impl Ytm {
                 continue;
             }
             if !status.is_success() {
-                return Err(format!("YouTube antwortete mit {status}"));
+                return Err(format!("YouTube liefert den Song gerade nicht (Fehler {})", status.as_u16()));
             }
             let total = response
                 .headers()
@@ -183,7 +183,7 @@ impl Ytm {
             let bytes = response.bytes().await.map_err(err)?;
             return Ok((bytes.to_vec(), total));
         }
-        Err("Stream ist nicht verfügbar".into())
+        Err("YouTube hat den Song nicht freigegeben (Fehler 403, auch mit neuer Adresse) – später nochmal versuchen".into())
     }
 
     /// Dateiendung für den Decoder („webm“ oder „m4a“)

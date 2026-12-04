@@ -16,6 +16,10 @@ const UPDATE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Deno (JavaScript-Umgebung): yt-dlp braucht sie für Ab-18-Songs, die nur mit Anmeldung kommen –
 /// YouTube verlangt dann ein JavaScript-Rätsel. Wird erst beim ersten solchen Song geladen.
+/// YouTube-Client für Stream-Adressen: Wavely lädt die Datei selbst, und die Adressen des
+/// TV-Clients (seit yt-dlp 2026.11 bevorzugt) gehen nur innerhalb von yt-dlp – sonst 403.
+/// „visionos“ liefert direkt ladbare Adressen; „default“ bleibt als Rückfall (z. B. mit Anmeldung).
+const STREAM_CLIENTS: &str = "youtube:player_client=visionos,default";
 const DENO_ZIP: &str = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip";
 
 /// Gewünschte Audioqualität (Einstellungen → Wiedergabe / Offline)
@@ -279,6 +283,7 @@ impl YtDlp {
             .command()
             .args(self.quality_args(false, true, premium))
             .args(extra)
+            .args(["--extractor-args", STREAM_CLIENTS])
             .args([
                 "-J",
                 "--no-playlist",
