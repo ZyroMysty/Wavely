@@ -44,6 +44,10 @@ pub struct Settings {
     pub mini_minimizes_main: bool,
     /// Beim automatischen Start mit Windows minimiert starten
     pub start_minimized: bool,
+    /// Fenster schließen = im Infobereich weiterlaufen (Musik spielt weiter)
+    pub close_to_tray: bool,
+    /// Hinweis „läuft im Hintergrund weiter“ wurde schon einmal gezeigt
+    pub close_hint_shown: bool,
     /// Dienste an/aus (fehlt = an), wie `modules` der bisherigen Wavely
     pub modules: std::collections::BTreeMap<String, bool>,
     /// Beim Start und alle paar Stunden nach Updates suchen
@@ -105,6 +109,8 @@ impl Default for Settings {
             mini_height: 104.0,
             mini_minimizes_main: true,
             start_minimized: true,
+            close_to_tray: true,
+            close_hint_shown: false,
         }
     }
 }

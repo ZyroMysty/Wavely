@@ -21,6 +21,9 @@ impl App {
             let s = self.settings.lock().unwrap();
             (s.mini_pinned, (s.mini_width, s.mini_height), s.mini_minimizes_main)
         };
+        // Hauptfenster schon im Infobereich versteckt: nicht minimieren (sonst taucht es in der
+        // Taskleiste auf) und beim Schließen des Mini-Players nicht zurückholen
+        let minimize = minimize && !crate::win::main_hidden(ui.window());
         let app = self.clone();
         mini::open_player(main, pinned, size, minimize, move |command| {
             let a = app.clone();
