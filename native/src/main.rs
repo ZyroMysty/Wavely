@@ -5,6 +5,7 @@ mod account;
 mod audio;
 mod covers;
 mod errorlog;
+mod friends;
 mod host;
 mod icon;
 mod keys;
@@ -139,6 +140,8 @@ pub struct App {
     pub local_loading: Mutex<bool>,
     pub local_watcher: services::library::Watcher,
     pub account: account::Account,
+    /// Freunde (Liste, Nachrichten, Aktivität)
+    pub friends: friends::Friends,
     /// Zählt Anmeldungen: ein alter Abgleich hört auf, wenn sich jemand neu anmeldet
     pub sync_generation: AtomicU64,
     pub sync_status: Mutex<String>,
@@ -1022,6 +1025,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         history: Mutex::new(load_history(&store)),
         settings: Mutex::new(settings.clone()),
         account: account::Account::new(&paths),
+        friends: Default::default(),
         paths: paths.clone(),
         local_tracks: Mutex::new(Vec::new()),
         offline: offline::Offline::new(&paths),
@@ -1373,6 +1377,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     win::mini::close_player();
     app.stats_flush();
     app.save_resume();
+    // Für Freunde offline gehen
+    {
+        let a = app.clone();
+        let _ = rt.block_on(async move { tokio::time::timeout(std::time::Duration::from_secs(2), a.friends_offline()).await });
+    }
     // Raum verlassen (Gäste informieren)
     if app.room.lock().unwrap().is_some() {
         let a = app.clone();
@@ -1431,6 +1440,7 @@ fn run_test_steps(app: Arc<App>, steps: String) {
                 }
             }
             "confirm" => app.dialog_confirm(arg.to_string()),
+            "friends-demo" => friends::demo(&app),
             "ytdebug" => {
                 let a = app.clone();
                 app.rt.spawn(async move {

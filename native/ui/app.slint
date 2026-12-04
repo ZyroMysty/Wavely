@@ -62,6 +62,7 @@ export global Nav {
         { id: "soundcloud", label: "SoundCloud", icon: Icons.soundcloud },
         { id: "offline", label: "Offline", icon: Icons.download },
         { id: "recap", label: "Rückblick", icon: Icons.insights },
+        { id: "friends", label: "Freunde", icon: Icons.group },
     ];
     in-out property <bool> collapsed;
     in-out property <string> panel;
@@ -71,9 +72,13 @@ export global Nav {
     in property <bool> soundcloud-on: true;
     in property <bool> local-on: true;
     in property <bool> together-on: true;
+    in property <bool> friends-on: true;
+    // Neue Anfragen/Nachrichten von Freunden (Punkt am Eintrag „Freunde“)
+    in property <int> friends-badge;
     public pure function shown(id: string) -> bool {
         return (id != "youtube" || youtube-on) && (id != "spotify" || spotify-on)
-            && (id != "soundcloud" || soundcloud-on) && (id != "local" || local-on);
+            && (id != "soundcloud" || soundcloud-on) && (id != "local" || local-on)
+            && (id != "friends" || friends-on);
     }
     // Wavely-Playlists in der Seitenleiste (id, Name) und ihre Songanzahl
     in property <[NavItem]> playlists;
@@ -307,6 +312,14 @@ component Sidebar inherits Rectangle {
                         vertical-alignment: center;
                         color: active ? Theme.accent : touch.has-hover ? Theme.text : Theme.text-dim;
                     }
+                }
+                if item.id == "friends" && Nav.friends-badge > 0: Rectangle {
+                    x: Nav.collapsed ? parent.width / 2 + 4px : parent.width - 18px;
+                    y: Nav.collapsed ? 7px : (parent.height - self.height) / 2;
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Theme.accent;
                 }
                 touch := TouchArea {
                     mouse-cursor: pointer;

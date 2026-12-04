@@ -45,6 +45,98 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // --- Freunde ------------------------------------------------------------------------
+    // Hilfen: angemeldet, befreundet (Freundschaft unter beiden möglichen IDs), blockiert
+    function signedIn() {
+      return request.auth != null;
+    }
+    function areFriends(a, b) {
+      return exists(/databases/$(database)/documents/friendships/$(a + '_' + b))
+        || exists(/databases/$(database)/documents/friendships/$(b + '_' + a));
+    }
+    function hasBlocked(owner, other) {
+      return exists(/databases/$(database)/documents/users/$(owner)/blocks/$(other));
+    }
+    function shortName(v) {
+      return v is string && v.size() <= 60;
+    }
+
+    // Freundescode → wem er gehört. Einzeln abrufen darf jeder Angemeldete (zum Hinzufügen),
+    // auflisten niemand. Anlegen/ändern/löschen nur der Inhaber.
+    match /friendcodes/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && code.size() == 8
+        && request.resource.data.keys().hasOnly(['uid', 'name'])
+        && request.resource.data.uid == request.auth.uid
+        && shortName(request.resource.data.name);
+      allow update: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'name'])
+        && request.resource.data.uid == resource.data.uid
+        && shortName(request.resource.data.name);
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // Freundschaft {uidA}_{uidB} (UIDs sortiert). Sehen und beenden dürfen nur die beiden.
+    // Anlegen nur, wer eine Anfrage der anderen Person bekommen hat (inbox/req_{andere}_{ich}).
+    match /friendships/{pair} {
+      allow read, delete: if signedIn() && request.auth.uid in resource.data.members;
+      allow update: if false;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['members', 'names', 'since'])
+        && request.resource.data.members is list
+        && request.resource.data.members.size() == 2
+        && request.resource.data.members[0] < request.resource.data.members[1]
+        && pair == request.resource.data.members[0] + '_' + request.resource.data.members[1]
+        && request.resource.data.names is map
+        && ((request.resource.data.members[0] == request.auth.uid
+              && get(/databases/$(database)/documents/inbox/$('req_' + request.resource.data.members[1] + '_' + request.auth.uid)).data.kind == 'request')
+            || (request.resource.data.members[1] == request.auth.uid
+              && get(/databases/$(database)/documents/inbox/$('req_' + request.resource.data.members[0] + '_' + request.auth.uid)).data.kind == 'request'));
+    }
+
+    // Nachrichten an jemanden: Freundschaftsanfrage (ID req_{von}_{an}), Song, Playlist, Einladung.
+    // Lesen und löschen nur Absender und Empfänger, ändern niemand.
+    // Anfragen nicht an jemanden, der mich blockiert hat; alles andere nur unter Freunden.
+    match /inbox/{id} {
+      allow read, delete: if signedIn()
+        && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+      allow update: if false;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['kind', 'from', 'fromName', 'to', 'toName', 'at', 'track', 'playlist', 'room'])
+        && request.resource.data.from == request.auth.uid
+        && request.resource.data.to is string
+        && request.resource.data.to != request.auth.uid
+        && shortName(request.resource.data.fromName)
+        && (!('toName' in request.resource.data) || shortName(request.resource.data.toName))
+        && (!('track' in request.resource.data) || request.resource.data.track is map)
+        && (!('playlist' in request.resource.data)
+            || (request.resource.data.playlist.tracks is list && request.resource.data.playlist.tracks.size() <= 300))
+        && (!('room' in request.resource.data) || (request.resource.data.room is string && request.resource.data.room.size() == 6))
+        && !hasBlocked(request.resource.data.to, request.auth.uid)
+        && ((request.resource.data.kind == 'request'
+              && id == 'req_' + request.auth.uid + '_' + request.resource.data.to
+              && !areFriends(request.auth.uid, request.resource.data.to))
+            || (request.resource.data.kind in ['song', 'playlist', 'invite']
+              && !id.matches('req_.*')
+              && areFriends(request.auth.uid, request.resource.data.to)));
+    }
+
+    // Was ich gerade höre: schreiben nur ich, lesen nur ich und meine Freunde
+    match /activity/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || areFriends(request.auth.uid, uid));
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'seen', 'track', 'playing', 'position', 'at', 'room'])
+        && shortName(request.resource.data.name)
+        && (request.resource.data.track == null || request.resource.data.track is map)
+        && (request.resource.data.room == null || (request.resource.data.room is string && request.resource.data.room.size() == 6));
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+    // Blockierte Personen liegen unter users/{uid}/blocks/{uid} (Regel „Eigene Daten“ oben)
+
     // Zusammen hören: Wer den Code kennt (und angemeldet ist), darf mitlesen; ändern darf nur der Gastgeber
     match /rooms/{code} {
       allow read: if request.auth != null;

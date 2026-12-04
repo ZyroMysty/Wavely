@@ -54,6 +54,10 @@ pub struct Settings {
     pub hide_ai_songs: bool,
     /// Fehler automatisch an Wavely melden (Firebase)
     pub error_reports: bool,
+    /// Freunde sehen, was ich gerade höre
+    pub friends_share: bool,
+    /// Für Freunde offline wirken (keine Aktivität, kein „Online“)
+    pub friends_invisible: bool,
 }
 
 impl Settings {
@@ -73,6 +77,8 @@ impl Default for Settings {
             preserve_pitch: true,
             hide_ai_songs: false,
             error_reports: true,
+            friends_share: true,
+            friends_invisible: false,
             volume: 0.6,
             autoplay: true,
             discord_enabled: true,

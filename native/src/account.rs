@@ -167,7 +167,9 @@ impl Account {
             .await?;
         let id_token = value["idToken"].as_str().unwrap_or("").to_string();
         *self.token.lock().await = Some((id_token.clone(), Instant::now()));
-        for collection in ["plays", "playlists"] {
+        // Freunde: Code, Aktivität, Freundschaften und Nachrichten
+        crate::friends::delete_cloud_data(self, &session.uid).await;
+        for collection in ["plays", "playlists", "blocks"] {
             let path = format!("users/{}/{collection}", session.uid);
             // Seitenweise (höchstens 300 je Abfrage), bis nichts mehr da ist
             for _ in 0..1000 {
@@ -340,6 +342,57 @@ impl Account {
         Ok(())
     }
 
+    /// Abfrage über eine Sammlung: nur Gleich-Filter (`EQUAL`, `ARRAY_CONTAINS`) – dafür braucht
+    /// Firestore keine eigenen Indizes. Ergebnis: (Dokument-ID, Inhalt)
+    pub async fn query(&self, collection: &str, filters: &[(&str, &str, Value)]) -> Result<Vec<(String, Value)>, String> {
+        let url = format!("https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents:runQuery");
+        let filters: Vec<Value> = filters
+            .iter()
+            .map(|(field, op, value)| json!({ "fieldFilter": { "field": { "fieldPath": field }, "op": op, "value": to_value(value) } }))
+            .collect();
+        let filter = if filters.len() == 1 { filters[0].clone() } else { json!({ "compositeFilter": { "op": "AND", "filters": filters } }) };
+        let body = json!({ "structuredQuery": { "from": [{ "collectionId": collection }], "where": filter, "limit": 300 } });
+        let value = self.post(&url, body).await?;
+        Ok(value
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|r| r.get("document").cloned())
+            .map(|d| {
+                let id = d["name"].as_str().unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
+                (id, from_fields(&d["fields"]))
+            })
+            .collect())
+    }
+
+    /// Mehrere Dokumente auf einmal lesen (`None` = gibt es nicht). Schlägt ganz fehl, wenn auch
+    /// nur eins nicht gelesen werden darf.
+    pub async fn batch_get(&self, paths: &[String]) -> Result<Vec<(String, Option<Value>)>, String> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = format!("https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents:batchGet");
+        let names: Vec<String> = paths.iter().map(|p| doc_name(p)).collect();
+        let value = self.post(&url, json!({ "documents": names })).await?;
+        let prefix = doc_name("");
+        Ok(value
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|r| {
+                if let Some(doc) = r.get("found") {
+                    let path = doc["name"].as_str()?.strip_prefix(&prefix)?.to_string();
+                    Some((path, Some(from_fields(&doc["fields"]))))
+                } else {
+                    let path = r["missing"].as_str()?.strip_prefix(&prefix)?.to_string();
+                    Some((path, None))
+                }
+            })
+            .collect())
+    }
+
     /// Feedback schicken (geht auch ohne Konto; lesen kann es nur die Projekt-Inhaberin)
     pub async fn send_feedback(&self, kind: &str, text: &str, contact: &str, with_info: bool) -> Result<(), String> {
         let mut data = json!({
@@ -454,7 +507,7 @@ impl Account {
         self.commit(writes).await
     }
 
-    async fn commit(&self, writes: Vec<Value>) -> Result<(), String> {
+    pub async fn commit(&self, writes: Vec<Value>) -> Result<(), String> {
         for chunk in writes.chunks(400) {
             let url = format!("https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents:commit");
             self.post(&url, json!({ "writes": chunk })).await?;
@@ -527,7 +580,7 @@ fn firestore_error(value: &Value, status: reqwest::StatusCode) -> String {
     value["error"]["message"].as_str().map(str::to_string).unwrap_or_else(|| format!("Firebase antwortete mit {status}"))
 }
 
-fn doc_name(path: &str) -> String {
+pub fn doc_name(path: &str) -> String {
     format!("projects/{PROJECT}/databases/(default)/documents/{path}")
 }
 
@@ -593,7 +646,7 @@ fn to_value(v: &Value) -> Value {
     }
 }
 
-fn to_fields(v: &Value) -> Value {
+pub fn to_fields(v: &Value) -> Value {
     let mut fields = Map::new();
     if let Some(obj) = v.as_object() {
         for (k, val) in obj {
@@ -628,7 +681,7 @@ fn from_value(v: &Value) -> Value {
     Value::Null
 }
 
-fn from_fields(fields: &Value) -> Value {
+pub fn from_fields(fields: &Value) -> Value {
     let mut out = Map::new();
     if let Some(obj) = fields.as_object() {
         for (k, v) in obj {
@@ -650,6 +703,7 @@ impl App {
             app.account.check_admin(&session.uid).await;
             let _ = app.account.touch_profile().await;
             app.settings_changed();
+            app.friends_start().await;
             loop {
                 if app.sync_generation.load(Ordering::SeqCst) != generation || app.account.logged_in().is_none() {
                     return;
@@ -660,6 +714,7 @@ impl App {
                     Err(e) => format!("Abgleich fehlgeschlagen: {e}"),
                 };
                 app.settings_changed();
+                app.friends_tick().await;
                 tokio::time::sleep(Duration::from_secs(60)).await;
             }
         });
@@ -773,6 +828,7 @@ impl App {
 
     pub fn account_logout(self: &Arc<Self>) {
         self.sync_generation.fetch_add(1, Ordering::SeqCst);
+        self.friends_logout();
         self.account.logout();
         *self.sync_status.lock().unwrap() = String::new();
         self.settings_changed();
@@ -788,6 +844,7 @@ impl App {
             app.together_leave_async().await;
             match app.account.delete_account(&password).await {
                 Ok(()) => {
+                    app.friends.reset();
                     *app.sync_status.lock().unwrap() = String::new();
                     app.toast("Konto und Cloud-Daten gelöscht", false);
                 }
