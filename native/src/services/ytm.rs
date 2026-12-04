@@ -171,7 +171,7 @@ impl Ytm {
                 continue;
             }
             if !status.is_success() {
-                return Err(format!("YouTube liefert den Song gerade nicht (Fehler {})", status.as_u16()));
+                return Err(format!("YouTube liefert den Song gerade nicht (HTTP {})", status.as_u16()));
             }
             let total = response
                 .headers()
@@ -183,7 +183,7 @@ impl Ytm {
             let bytes = response.bytes().await.map_err(err)?;
             return Ok((bytes.to_vec(), total));
         }
-        Err("YouTube hat den Song nicht freigegeben (Fehler 403, auch mit neuer Adresse) – später nochmal versuchen".into())
+        Err("YouTube hat den Song nicht freigegeben (HTTP 403, auch mit neuer Adresse)".into())
     }
 
     /// Dateiendung für den Decoder („webm“ oder „m4a“)

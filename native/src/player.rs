@@ -96,6 +96,8 @@ pub struct State {
     pub shuffle: bool,
     pub repeat: Repeat,
     pub error: Option<String>,
+    /// Beim Fehler: Knopf „Erneut versuchen“ zeigen
+    pub error_retry: bool,
     /// Ereignisse der Audio-Engine gehören zu diesem Ladevorgang
     pub generation: Generation,
     /// Ursprüngliche Reihenfolge (für das Aufheben der Zufallswiedergabe)

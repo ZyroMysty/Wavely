@@ -21,20 +21,51 @@ fn item(id: &str, label: &str, icon: &str, separator: bool, chevron: bool) -> Me
 }
 
 impl App {
+    /// Kurze Meldung. Fehler-Meldungen (`error`) sind Hinweise an den Nutzer und werden nicht
+    /// gemeldet – technische Fehler gehen über `toast_problem`.
     pub fn toast(self: &Arc<Self>, text: &str, error: bool) {
-        if error {
-            crate::errorlog::report("meldung", text);
-        }
+        self.show_toast(text, error, None);
+    }
+
+    /// Fehler zeigen: einfacher Satz in der Meldung, Technik nur in den Fehlerbericht.
+    /// `what`: was nicht geklappt hat („Die Playlist konnte nicht erstellt werden“).
+    pub fn toast_problem(self: &Arc<Self>, area: &str, what: &str, detail: &str) {
+        self.toast_problem_retry(area, what, detail, None::<fn()>);
+    }
+
+    /// Wie `toast_problem`, mit Knopf „Erneut versuchen“ (nur wenn es etwas bringen kann)
+    pub fn toast_problem_retry(self: &Arc<Self>, area: &str, what: &str, detail: &str, retry: Option<impl Fn() + Send + Sync + 'static>) {
+        let problem = crate::problem::Problem::quick(what, detail);
+        problem.report(area);
+        let retry: Option<Arc<dyn Fn() + Send + Sync>> = match retry {
+            Some(f) if problem.cause.retryable() => Some(Arc::new(f)),
+            _ => None,
+        };
+        self.show_toast(&problem.text, true, retry.map(|f| ("Erneut versuchen", f)));
+    }
+
+    /// Hinweis mit eigenem Knopf (z. B. „Neu anmelden“)
+    pub fn toast_action(self: &Arc<Self>, text: &str, label: &'static str, action: impl Fn() + Send + Sync + 'static) {
+        self.show_toast(text, true, Some((label, Arc::new(action))));
+    }
+
+    fn show_toast(self: &Arc<Self>, text: &str, error: bool, retry: Option<(&'static str, Arc<dyn Fn() + Send + Sync>)>) {
         let token = self.toast_token.fetch_add(1, Ordering::SeqCst) + 1;
+        let can_retry = retry.is_some();
+        let label = retry.as_ref().map(|(l, _)| *l).unwrap_or("Erneut versuchen");
+        *self.toast_retry.lock().unwrap() = retry.map(|(_, f)| f);
         let text = text.to_string();
         let app = self.clone();
         self.ui(move |ui| {
             let t = ui.global::<Toast>();
             t.set_text(text.into());
             t.set_error(error);
+            t.set_can_retry(can_retry);
+            t.set_retry_label(label.into());
             t.set_visible(true);
             let weak = ui.as_weak();
-            slint::Timer::single_shot(std::time::Duration::from_millis(if error { 5000 } else { 2800 }), move || {
+            let ms = if can_retry { 9000 } else if error { 6000 } else { 2800 };
+            slint::Timer::single_shot(std::time::Duration::from_millis(ms), move || {
                 if app.toast_token.load(Ordering::SeqCst) == token {
                     if let Some(ui) = weak.upgrade() {
                         ui.global::<Toast>().set_visible(false);
@@ -42,6 +73,16 @@ impl App {
                 }
             });
         });
+    }
+
+    /// Klick auf „Erneut versuchen“ in der Meldung
+    pub fn toast_retry_clicked(self: &Arc<Self>) {
+        self.toast_token.fetch_add(1, Ordering::SeqCst);
+        let retry = self.toast_retry.lock().unwrap().take();
+        self.ui(|ui| ui.global::<Toast>().set_visible(false));
+        if let Some(retry) = retry {
+            retry();
+        }
     }
 
     pub fn open_track_menu(self: &Arc<Self>, context: MenuContext, x: f32, y: f32) {
@@ -357,7 +398,7 @@ impl App {
                     self.rt.spawn(async move {
                         match ytm::ytm_add_to_playlist(&app.ytm, pid, vec![track.id.clone()]).await {
                             Ok(()) => app.toast(&format!("Zu „{title}“ hinzugefügt"), false),
-                            Err(e) => app.toast(&format!("Hinzufügen fehlgeschlagen: {e}"), true),
+                            Err(e) => app.toast_problem("playlist", &format!("Der Song konnte nicht zu „{title}“ hinzugefügt werden"), &e),
                         }
                     });
                 }
@@ -435,6 +476,7 @@ impl App {
     pub fn start_radio(self: &Arc<Self>, seed: Track) {
         self.toast(&format!("Radio zu „{}“ wird gestartet…", seed.title), false);
         let app = self.clone();
+        let again = seed.clone();
         self.rt.spawn(async move {
             match ytm::ytm_radio(&app.ytm, seed.id.clone()).await {
                 Ok(mut radio) => {
@@ -444,7 +486,10 @@ impl App {
                     let list: Vec<Track> = std::iter::once(seed).chain(radio.into_iter().map(Track::from)).collect();
                     let _ = slint::invoke_from_event_loop(move || app.play_list(list, 0));
                 }
-                Err(e) => app.toast(&format!("Radio konnte nicht gestartet werden: {e}"), true),
+                Err(e) => {
+                    let a = app.clone();
+                    app.toast_problem_retry("radio", "Das Radio konnte nicht gestartet werden", &e.to_string(), Some(move || a.start_radio(again.clone())));
+                }
             }
         });
     }
@@ -512,7 +557,9 @@ impl App {
                     }
                     drop(set);
                     app.sync_player();
-                    app.toast(&format!("Like fehlgeschlagen: {e}"), true);
+                    let a = app.clone();
+                    let track = track.clone();
+                    app.toast_problem_retry("like", "„Gefällt mir“ hat nicht geklappt", &e.to_string(), Some(move || a.toggle_like(track.clone())));
                 }
             }
         });
@@ -697,7 +744,8 @@ impl App {
         self.yt_logged_in.store(false, Ordering::Relaxed);
         self.yt_checking.store(false, Ordering::Relaxed);
         self.ui(|ui| ui.global::<crate::YouTube>().set_status("loggedOut".into()));
-        self.toast("Die YouTube-Music-Anmeldung ist abgelaufen – bitte neu anmelden.", true);
+        let a = self.clone();
+        self.toast_action("Die Anmeldung bei YouTube Music ist abgelaufen.", "Neu anmelden", move || a.youtube_login());
         let a = self.clone();
         let _ = slint::invoke_from_event_loop(move || {
             a.refresh_if_showing(|p| matches!(p, crate::nav::PageKind::Yt(YtPage::Library) | crate::nav::PageKind::Settings));

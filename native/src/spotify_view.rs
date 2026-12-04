@@ -108,7 +108,7 @@ pub async fn build(app: &Arc<App>, page: &SpPage) -> PageData {
                         p.cards(library.albums.into_iter().map(card).collect());
                     }
                 }
-                Err(e) => p.error(format!("Bibliothek konnte nicht geladen werden: {e}")),
+                Err(e) => p.error("Spotify", "Deine Bibliothek konnte nicht geladen werden", e),
             }
         }
         SpPage::Search(query) => {
@@ -138,7 +138,7 @@ pub async fn build(app: &Arc<App>, page: &SpPage) -> PageData {
                         p.message("Keine Treffer.");
                     }
                 }
-                Err(e) => p.error(format!("Suche fehlgeschlagen: {e}")),
+                Err(e) => p.error("Spotify", "Die Suche hat nicht geklappt", e),
             }
         }
         SpPage::Collection { kind, id, title, art } => match spotify::spotify_collection(sp, kind.clone(), id.clone()).await {
@@ -154,7 +154,7 @@ pub async fn build(app: &Arc<App>, page: &SpPage) -> PageData {
             }
             Err(e) => {
                 p.hero("Playlist", title, "", art.clone(), false);
-                p.error(format!("Konnte nicht geladen werden: {e}"));
+                p.error("Spotify", "Die Seite konnte nicht geladen werden", e);
             }
         },
         SpPage::Artist { id, name } => match spotify::spotify_artist(sp, id.clone()).await {
@@ -179,7 +179,7 @@ pub async fn build(app: &Arc<App>, page: &SpPage) -> PageData {
             }
             Err(e) => {
                 p.hero("Künstler", name, "", None, true);
-                p.error(format!("Konnte nicht geladen werden: {e}"));
+                p.error("Spotify", "Die Seite konnte nicht geladen werden", e);
             }
         },
     }
@@ -210,7 +210,12 @@ impl App {
                                 a.refresh_if_showing(|p| matches!(p, PageKind::Sp(_) | PageKind::Settings));
                             });
                         }
-                        Err(e) => app.toast(&e, true),
+                        Err(e) => {
+                            let a = app.clone();
+                            app.toast_problem_retry("anmeldung", "Die Anmeldung bei Spotify hat nicht geklappt", &e, Some(move || {
+                                a.service_action("spotify-login");
+                            }));
+                        }
                     }
                 });
                 true
@@ -230,7 +235,12 @@ impl App {
                 self.rt.spawn(async move {
                     match crate::services::lastfm::lastfm_login(&app.lastfm).await {
                         Ok(()) => app.toast("Mit Last.fm verbunden", false),
-                        Err(e) => app.toast(&e, true),
+                        Err(e) => {
+                            let a = app.clone();
+                            app.toast_problem_retry("anmeldung", "Die Verbindung mit Last.fm hat nicht geklappt", &e, Some(move || {
+                                a.service_action("lastfm-login");
+                            }));
+                        }
                     }
                     app.settings_changed();
                 });

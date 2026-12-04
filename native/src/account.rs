@@ -396,6 +396,29 @@ impl Account {
         }
     }
 
+    /// Admins: Fehlerberichte seit `since` (RFC 3339), neueste zuerst, höchstens `limit`
+    pub async fn fetch_errors(&self, since: &str, limit: u32) -> Result<Vec<Value>, String> {
+        let url = format!("https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents:runQuery");
+        let body = json!({
+            "structuredQuery": {
+                "from": [{ "collectionId": "errors" }],
+                "where": { "fieldFilter": { "field": { "fieldPath": "createdAt" }, "op": "GREATER_THAN_OR_EQUAL",
+                    "value": { "timestampValue": since } } },
+                "orderBy": [{ "field": { "fieldPath": "createdAt" }, "direction": "DESCENDING" }],
+                "limit": limit
+            }
+        });
+        let value = self.post(&url, body).await?;
+        Ok(value
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|r| r.get("document").cloned())
+            .map(|d| from_fields(&d["fields"]))
+            .collect())
+    }
+
     /// Alle Playlists des Kontos: (Playlist, gelöscht)
     pub async fn fetch_playlists(&self, uid: &str) -> Result<Vec<(Playlist, bool)>, String> {
         let mut out = Vec::new();
@@ -560,7 +583,7 @@ pub fn play_key(p: &Value) -> String {
     format!("{}_{}", p["t"].as_u64().unwrap_or(0), fnv_hash(&format!("{}:{}", p["src"].as_str().unwrap_or(""), id)))
 }
 
-fn format_timestamp(seconds: u64) -> String {
+pub fn format_timestamp(seconds: u64) -> String {
     // RFC 3339 in UTC aus Unix-Sekunden
     let days = seconds / 86_400;
     let rem = seconds % 86_400;
@@ -792,7 +815,7 @@ impl App {
                     app.toast("Konto und Cloud-Daten gelöscht", false);
                 }
                 Err(e) => {
-                    app.toast(&format!("Konto konnte nicht gelöscht werden: {e}"), true);
+                    app.toast_problem("konto", "Das Konto konnte nicht gelöscht werden", &e);
                     // Abgleich wieder starten, wenn noch angemeldet
                     if app.account.logged_in().is_some() && app.sync_generation.load(Ordering::SeqCst) == generation + 1 {
                         app.start_sync();
@@ -808,7 +831,7 @@ impl App {
         self.rt.spawn(async move {
             match app.account.reset_password(&email).await {
                 Ok(()) => app.toast("E-Mail zum Zurücksetzen ist unterwegs", false),
-                Err(e) => app.toast(&e, true),
+                Err(e) => app.toast_problem("konto", "Die E-Mail konnte nicht verschickt werden", &e),
             }
         });
     }

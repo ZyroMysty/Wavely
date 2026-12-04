@@ -61,7 +61,8 @@ impl App {
             data["host"] = json!(session.uid);
             data["hostName"] = json!(session.name);
             if let Err(e) = app.account.set_doc(&format!("rooms/{code}"), &data, false).await {
-                app.toast(&format!("Raum konnte nicht geöffnet werden: {e}"), true);
+                let a = app.clone();
+                app.toast_problem_retry("zusammen", "Der Raum konnte nicht geöffnet werden", &e, Some(move || a.together_start()));
                 return;
             }
             *app.room.lock().unwrap() = Some(Room { role: "host".into(), code: code.clone(), host_name: session.name, members: Vec::new() });
@@ -120,7 +121,11 @@ impl App {
             let room = match app.account.get_doc(&format!("rooms/{code}")).await {
                 Ok(Some(room)) => room,
                 Ok(None) => return app.toast("Diesen Raum gibt es nicht (mehr).", true),
-                Err(e) => return app.toast(&e, true),
+                Err(e) => {
+                    let a = app.clone();
+                    let code = code.clone();
+                    return app.toast_problem_retry("zusammen", "Beitreten hat nicht geklappt", &e, Some(move || a.together_join(code.clone())));
+                }
             };
             if room["host"].as_str() == Some(session.uid.as_str()) {
                 return app.toast("Das ist dein eigener Raum.", true);
@@ -254,7 +259,12 @@ impl App {
                         f.set_text(Default::default());
                     });
                 }
-                Err(e) => app.toast(&e, true),
+                Err(e) => {
+                    let a = app.clone();
+                    app.toast_problem_retry("feedback", "Das Feedback konnte nicht gesendet werden", &e, Some(move || {
+                        a.send_feedback(kind.clone(), text.clone(), contact.clone(), with_info)
+                    }));
+                }
             }
         });
     }

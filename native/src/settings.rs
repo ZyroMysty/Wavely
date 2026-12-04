@@ -534,6 +534,7 @@ fn full_page(app: &Arc<App>) -> PageData {
     if app.account.admin.load(Ordering::Relaxed) {
         p.toggle("testChannel", "Testversionen erhalten (Admin)", "Neue Testversionen kommen zusätzlich als Update; ausgeschaltet gibt es wieder die stabile Version", s.test_channel);
         p.button("version-pick", "Version auswählen (Admin)", "Eine bestimmte Version installieren, auch eine ältere", "Auswählen");
+        p.button("errors-open", "Fehlerberichte (Admin)", "Automatische Fehlerberichte zusammengefasst ansehen und als erledigt markieren", "Anzeigen");
     }
     p.button("changelog", "Versionsverlauf", "Was sich in jeder Wavely-Version geändert hat", "Anzeigen");
     p.info("Verwendete Projekte", "Slint, Symphonia, cpal, wry, RustyPipe (GPL-3.0), yt-dlp (Unlicense), LRCLIB (Liedtexte), lofty, discord-rich-presence");
@@ -566,6 +567,9 @@ impl App {
 
     /// Klick auf einen Schalter, eine Auswahl oder einen Knopf der Einstellungsseite
     pub fn setting_action(self: &Arc<Self>, action: &str) -> bool {
+        if self.error_reports_action(action) {
+            return true;
+        }
         if action == "account-logout" {
             self.account_logout();
             return true;
@@ -765,7 +769,7 @@ impl App {
                             let _ = app.account.touch_profile().await;
                             app.toast("Name geändert", false)
                         }
-                        Err(e) => app.toast(&e, true),
+                        Err(e) => app.toast_problem("einstellungen", "Die Client ID konnte nicht gespeichert werden", &e),
                     }
                     app.settings_changed();
                 });
@@ -793,7 +797,7 @@ impl App {
                         false,
                     );
                 }
-                Err(e) => app.toast(&e, true),
+                Err(e) => app.toast_problem("einstellungen", "Die Client ID konnte nicht gespeichert werden", &e),
             }
             app.settings_changed();
         });
