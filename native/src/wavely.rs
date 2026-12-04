@@ -255,6 +255,8 @@ pub fn playlist_page(app: &Arc<App>, id: &str) -> PageData {
     ]);
     if n == 0 {
         p.message("Noch leer – füge Songs über das Menü (Rechtsklick) hinzu.");
+    } else if let Some(row) = crate::friends::share_row(app, id) {
+        p.rows.push(row);
     }
     p.tracks(tracks);
     p.spacer();
@@ -408,6 +410,7 @@ impl App {
                 self.playlist_add_now(&target["dup-add:".len()..], tracks);
             }
             Some(target) if target == "together" => self.together_join(value),
+            Some(target) if target == "friend-add" => self.friend_add(value),
             Some(target) if target == "youtube-new" => {
                 let tracks = std::mem::take(&mut *self.dialog_tracks.lock().unwrap());
                 let app = self.clone();

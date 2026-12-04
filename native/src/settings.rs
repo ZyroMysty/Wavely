@@ -64,6 +64,7 @@ const MODULES: &[(&str, &str, &str)] = &[
     ("local", "Lokale Musik", "Musikordner auf diesem PC"),
     ("lastfm", "Last.fm", "Scrobbeln und „Hört gerade“"),
     ("together", "Zusammen hören", "Knopf in der Player-Leiste"),
+    ("friends", "Freunde", "Freundesliste, was Freunde hören, Songs schicken (braucht ein Wavely-Konto)"),
 ];
 
 /// Equalizer-Voreinstellungen (wie sound.svelte.js)
@@ -580,6 +581,11 @@ impl App {
         if self.error_reports_action(action) {
             return true;
         }
+        // Freunde-Seite (Knöpfe, Schalter und Menüs)
+        if let Some(rest) = action.strip_prefix("friend:") {
+            self.friend_action(rest);
+            return true;
+        }
         if action == "account-logout" {
             self.account_logout();
             return true;
@@ -674,6 +680,14 @@ impl App {
             self.save_settings();
             self.apply_modules();
             self.settings_changed();
+            if id == "friends" {
+                // Aus: für Freunde offline gehen; an: Freunde laden und Aktivität zeigen
+                let app = self.clone();
+                self.rt.spawn(async move {
+                    app.friends_write_activity_now().await;
+                    app.friends_start().await;
+                });
+            }
             return true;
         }
         #[cfg(windows)]
@@ -795,6 +809,8 @@ impl App {
                     match app.account.rename(&name).await {
                         Ok(()) => {
                             let _ = app.account.touch_profile().await;
+                            // Neuer Name auch beim Freundescode und in der Aktivität
+                            app.friends_start().await;
                             app.toast("Name geändert", false)
                         }
                         Err(e) => app.toast_problem("einstellungen", "Die Client ID konnte nicht gespeichert werden", &e),
@@ -834,7 +850,7 @@ impl App {
     /// Ein- und ausgeschaltete Dienste in Seitenleiste und Player-Leiste übernehmen
     pub fn apply_modules(self: &Arc<Self>) {
         let s = self.settings.lock().unwrap().clone();
-        let on: Vec<bool> = ["youtube", "spotify", "soundcloud", "local", "together"].iter().map(|id| s.module_on(id)).collect();
+        let on: Vec<bool> = ["youtube", "spotify", "soundcloud", "local", "together", "friends"].iter().map(|id| s.module_on(id)).collect();
         let app = self.clone();
         self.ui(move |ui| {
             let n = ui.global::<crate::Nav>();
@@ -843,6 +859,7 @@ impl App {
             n.set_soundcloud_on(on[2]);
             n.set_local_on(on[3]);
             n.set_together_on(on[4]);
+            n.set_friends_on(on[5]);
             // Einstellungs-Reiter „Bibliothek“ gibt es nur mit lokaler Musik (sonst wäre er leer)
             let tabs: Vec<crate::NavItem> = TABS
                 .iter()

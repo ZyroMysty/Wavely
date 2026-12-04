@@ -71,6 +71,10 @@ pub struct Settings {
     pub home_releases: bool,
     /// Startseite: gewählte Stimmungs-Knöpfe (siehe `home::MOODS`)
     pub home_moods: Vec<String>,
+    /// Freunde sehen, was ich gerade höre
+    pub friends_share: bool,
+    /// Für Freunde offline wirken (keine Aktivität, kein „Online“)
+    pub friends_invisible: bool,
 }
 
 impl Settings {
@@ -97,6 +101,8 @@ impl Default for Settings {
             home_mixes: true,
             home_releases: true,
             home_moods: crate::home::MOODS.iter().map(|m| m.0.to_string()).collect(),
+            friends_share: true,
+            friends_invisible: false,
             volume: 0.6,
             autoplay: true,
             discord_enabled: true,

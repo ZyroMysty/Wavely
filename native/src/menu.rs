@@ -101,6 +101,11 @@ impl App {
                     items.push(item(&format!("yt-add:{id}"), title, icon::YOUTUBE, i == 0, false));
                 }
             }
+            "friends" => {
+                for f in self.friends.friends.lock().unwrap().iter() {
+                    items.push(item(&format!("send-friend:{}", f.uid), &f.name, icon::GROUP, false, false));
+                }
+            }
             "wavely" => {
                 items.push(item("new-playlist", "Neue Playlist…", icon::PLUS, false, false));
                 for (i, p) in self.playlists.lock().unwrap().list.iter().enumerate() {
@@ -124,6 +129,12 @@ impl App {
                         false,
                     ));
                     items.push(item("youtube", "Zu YouTube-Playlist hinzufügen", icon::YOUTUBE, false, true));
+                }
+                if self.account.logged_in().is_some()
+                    && self.settings.lock().unwrap().module_on("friends")
+                    && !self.friends.friends.lock().unwrap().is_empty()
+                {
+                    items.push(item("friends", "An Freund schicken", icon::GROUP, false, true));
                 }
                 if matches!(track.source.as_str(), "youtube" | "spotify" | "soundcloud") {
                     let saved = self.offline.path_of(&track.id).is_some();
@@ -167,6 +178,8 @@ impl App {
 
     /// Discord-Status zum laufenden Song (Verbindung im Hintergrund, Discord kann fehlen)
     pub fn send_presence(self: &Arc<Self>) {
+        // Freunde sehen, was ich höre (schreibt nur bei Änderungen)
+        self.share_activity();
         // Automatische Tests sollen keinen Discord-Status setzen
         if std::env::var_os("WAVELY_TEST_STEPS").is_some() || std::env::var_os("WAVELY_TEST_PLAY").is_some() {
             return;
@@ -330,7 +343,7 @@ impl App {
             return;
         }
         let Some(context) = self.menu.lock().unwrap().clone() else { return };
-        if id == "wavely" || id == "youtube" {
+        if id == "wavely" || id == "youtube" || id == "friends" {
             // Untermenü an gleicher Stelle
             self.show_menu_page(id, -1.0, -1.0);
             return;
@@ -389,7 +402,9 @@ impl App {
                 self.ask_playlist_name(None);
             }
             other => {
-                if let Some(pid) = other.strip_prefix("add:") {
+                if let Some(uid) = other.strip_prefix("send-friend:") {
+                    self.friend_send_track(uid, track);
+                } else if let Some(pid) = other.strip_prefix("add:") {
                     self.playlist_add(pid, vec![track]);
                 } else if let Some(pid) = other.strip_prefix("yt-add:") {
                     let app = self.clone();

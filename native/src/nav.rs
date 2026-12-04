@@ -17,6 +17,8 @@ pub enum PageKind {
     Settings,
     Local,
     Recap,
+    /// Freunde und was sie hören
+    Friends,
     Offline,
     OfflineCollection(String),
     /// Admins: Fehlerberichte (Einstellungen → Über Wavely)
@@ -49,6 +51,7 @@ fn root_of(view: &str) -> PageKind {
         "soundcloud" => PageKind::Sc(crate::soundcloud_view::ScPage::Library),
         "offline" => PageKind::Offline,
         "recap" => PageKind::Recap,
+        "friends" => PageKind::Friends,
         "settings" => PageKind::Settings,
         _ => PageKind::Placeholder("Wavely"),
     }
@@ -224,6 +227,11 @@ impl App {
                 let range = self.recap_range.lock().unwrap().clone();
                 let data = crate::recap::page(self, &range);
                 self.set_page(data, back, false);
+            }
+            PageKind::Friends => {
+                let data = crate::friends::page(self);
+                self.set_page(data, back, false);
+                self.friends_page_shown();
             }
             PageKind::Local => {
                 let data = crate::local::page(self);
