@@ -182,6 +182,7 @@ impl App {
             // Cookie-Datei für yt-dlp entfernen
             app.apply_quality();
             app.liked.lock().unwrap().clear();
+            app.liked_songs.lock().unwrap().clear();
             app.ui(|ui| {
                 use slint::ComponentHandle;
                 let y = ui.global::<crate::YouTube>();

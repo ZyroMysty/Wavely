@@ -275,6 +275,26 @@ fn full_page(app: &Arc<App>) -> PageData {
     // Wiedergabe
     p.heading("Wiedergabe");
     p.toggle("autoplay", "Autoplay", "Nach dem Ende der Warteschlange passende Songs abspielen", s.autoplay);
+    p.toggle(
+        "smartShuffle",
+        "Smart Shuffle",
+        "Zufall, der sich zufälliger anfühlt: derselbe Künstler nicht direkt hintereinander, gerade Gehörtes ans Ende, Likes etwas öfter vorne. Aus = reiner Zufall",
+        s.smart_shuffle,
+    );
+    p.toggle(
+        "detectDuplicates",
+        "Doppelte Songs erkennen",
+        "Hinweis, wenn derselbe Song (auch aus einer anderen Quelle) schon in den Likes oder der Playlist ist",
+        s.detect_duplicates,
+    );
+    if s.detect_duplicates {
+        p.toggle(
+            "mergeDuplicates",
+            "Doppelte zusammenfassen",
+            "Gleiche Songs in Likes und Wavely-Playlists nur einmal anzeigen",
+            s.merge_duplicates,
+        );
+    }
     let views: Vec<(String, String)> = [
         ("home", "Startseite"),
         ("youtube", "YouTube Music"),
@@ -646,6 +666,9 @@ impl App {
                 ("errorReports", None) => s.error_reports = !s.error_reports,
                 ("testChannel", None) => s.test_channel = !s.test_channel,
                 ("preservePitch", None) => s.preserve_pitch = !s.preserve_pitch,
+                ("smartShuffle", None) => s.smart_shuffle = !s.smart_shuffle,
+                ("detectDuplicates", None) => s.detect_duplicates = !s.detect_duplicates,
+                ("mergeDuplicates", None) => s.merge_duplicates = !s.merge_duplicates,
                 ("hideAiSongs", None) => {
                     s.hide_ai_songs = !s.hide_ai_songs;
                     // Startseiten-Charts beim nächsten Anzeigen neu laden (mit bzw. ohne Filter)

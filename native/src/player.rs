@@ -237,9 +237,3 @@ pub fn preload_next(app: &Arc<crate::App>) {
         *app.preloaded.lock().unwrap() = Some(Preloaded { key, source, hint });
     });
 }
-
-pub fn shuffled<T>(mut list: Vec<T>) -> Vec<T> {
-    use rand::seq::SliceRandom;
-    list.shuffle(&mut rand::rng());
-    list
-}

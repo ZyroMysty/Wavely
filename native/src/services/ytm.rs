@@ -685,10 +685,15 @@ pub async fn ytm_account(ytm: &Ytm) -> Result<YtAccount, String> {
 
 /// IDs aller gelikten Songs (für das Herz-Symbol)
 pub async fn ytm_liked_ids(ytm: &Ytm) -> Result<Vec<String>, String> {
+    Ok(ytm_liked_tracks(ytm).await?.into_iter().map(|t| t.id).collect())
+}
+
+/// Alle gelikten Songs (für die Erkennung doppelter Songs mit Titel, Künstler und Länge)
+pub async fn ytm_liked_tracks(ytm: &Ytm) -> Result<Vec<YtTrack>, String> {
     let query = ytm.rp.query();
     let mut liked = query.music_liked_tracks().await.map_err(err)?;
     liked.tracks.extend_limit(&query, 10_000).await.map_err(err)?;
-    Ok(liked.tracks.items.into_iter().map(|t| t.id).collect())
+    Ok(liked.tracks.items.into_iter().map(YtTrack::from).collect())
 }
 
 pub async fn ytm_set_like(ytm: &Ytm, id: String, liked: bool) -> Result<(), String> {

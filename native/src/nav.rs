@@ -394,7 +394,7 @@ impl App {
                 if self.state.lock().unwrap().shuffle != shuffle {
                     self.toggle_shuffle();
                 }
-                let start = if shuffle { rand::random_range(0..tracks.len()) } else { 0 };
+                let start = if shuffle { self.shuffle_start(&tracks) } else { 0 };
                 self.play_list(tracks, start);
             }
             "all-songs" => {

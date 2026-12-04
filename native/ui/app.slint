@@ -104,6 +104,8 @@ export global Dialog {
     in property <string> title;
     in-out property <string> value;
     in property <string> confirm-text: "OK";
+    // Nur Hinweistext statt Eingabefeld (z. B. „Ist schon drin“)
+    in property <string> message;
     callback confirm(string);
     callback cancel();
 }
@@ -1137,7 +1139,13 @@ export component AppWindow inherits Window {
                     font-weight: 700;
                     color: Theme.text;
                 }
-                Rectangle {
+                if Dialog.message != "": Text {
+                    text: Dialog.message;
+                    font-size: 14px;
+                    color: Theme.text-dim;
+                    wrap: word-wrap;
+                }
+                if Dialog.message == "": Rectangle {
                     height: 40px;
                     border-radius: 8px;
                     background: Theme.surface-2;
