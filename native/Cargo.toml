@@ -14,7 +14,7 @@ winresource = "0.1"
 
 [dependencies]
 # Oberfläche ohne Browser: Software-Renderer (kein Grafiktreiber-Speicher)
-slint = { version = "1.18", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "raw-window-handle-06"] }
+slint = { version = "1.18", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "raw-window-handle-06", "unstable-winit-030"] }
 raw-window-handle = "0.6"
 windows-numerics = "0.3"
 serde = { version = "1", features = ["derive"] }

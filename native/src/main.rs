@@ -6,6 +6,7 @@ mod admin_errors;
 mod audio;
 mod covers;
 mod dedupe;
+mod dragdrop;
 mod errorlog;
 mod home;
 mod friends;
@@ -963,9 +964,9 @@ impl App {
 
     /// Design und Akzentfarbe anwenden
     pub fn apply_appearance(self: &Arc<Self>) {
-        let (theme, accent, all_buttons, eq_active) = {
+        let (theme, accent, all_buttons, eq_active, animations) = {
             let s = self.settings.lock().unwrap();
-            (s.theme.clone(), s.accent.clone(), s.all_player_buttons, s.eq_enabled)
+            (s.theme.clone(), s.accent.clone(), s.all_player_buttons, s.eq_enabled, s.animations)
         };
         let dark = match theme.as_str() {
             "light" => false,
@@ -978,6 +979,7 @@ impl App {
             let t = ui.global::<Theme>();
             t.set_dark(dark);
             t.set_accent(color);
+            t.set_motion(animations);
             let n = ui.global::<Nav>();
             n.set_all_buttons(all_buttons);
             n.set_eq_active(eq_active);
@@ -1327,6 +1329,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             a.open_track_menu(menu::MenuContext { track, queue_index: Some(i as usize), playlist: None }, x, y);
         }
     });
+
+    // Ziehen & Ablegen (Songs und Dateien aus dem Explorer)
+    dragdrop::install(&app, &ui);
 
     let m = ui.global::<Menu>();
     let a = app.clone();
@@ -1735,6 +1740,60 @@ fn run_test_steps(app: Arc<App>, steps: String) {
             // Taste drücken (z. B. key=right, key=esc)
             "key" => {
                 app.key_pressed(if arg == "esc" { "\u{1b}" } else { arg }, false, false);
+            }
+            // Ziehen nachstellen: dragstart=page,5 | dragmove=600,400 | dragdrop | files=2,600,400 | filesdrop=Pfad
+            "dragstart" if !nums.is_empty() => {
+                if let Some(ui) = app.ui.upgrade() {
+                    let source = arg.split(',').next().unwrap_or("page");
+                    let title = match source {
+                        "queue" => app.state.lock().unwrap().queue.get(nums[0]).map(|t| t.title.clone()),
+                        _ => app.page_track(nums[0]).map(|(t, _)| t.title),
+                    };
+                    ui.global::<Drag>().invoke_begin(source.into(), nums[0] as i32, title.unwrap_or_default().into(), "".into(), Default::default(), false);
+                }
+            }
+            "dragmove" if nums.len() == 2 => {
+                if let Some(ui) = app.ui.upgrade() {
+                    ui.global::<Drag>().invoke_move_to(nums[0] as f32, nums[1] as f32);
+                }
+            }
+            "dragdrop" => {
+                if let Some(ui) = app.ui.upgrade() {
+                    ui.global::<Drag>().invoke_finish();
+                }
+            }
+            "files" if nums.len() == 3 => {
+                if let Some(ui) = app.ui.upgrade() {
+                    let d = ui.global::<Drag>();
+                    d.set_file_count(nums[0] as i32);
+                    d.set_x(nums[1] as f32);
+                    d.set_y(nums[2] as f32);
+                    d.set_files(true);
+                }
+            }
+            "filesdrop" => {
+                if let Some(ui) = app.ui.upgrade() {
+                    let d = ui.global::<Drag>();
+                    let (target, at) = (d.get_target().to_string(), d.get_at());
+                    d.set_files(false);
+                    eprintln!("[test] Dateien abgelegt auf {target:?} ({at})");
+                    app.files_dropped(arg.split(';').map(std::path::PathBuf::from).collect(), target, at);
+                }
+            }
+            "queue" => eprintln!(
+                "[test] Warteschlange: {:?}",
+                app.state.lock().unwrap().queue.iter().map(|t| t.title.clone()).collect::<Vec<_>>()
+            ),
+            "playlist" if !nums.is_empty() => {
+                let id = app.playlists.lock().unwrap().list.get(nums[0]).map(|p| p.id.clone());
+                if let Some(id) = id {
+                    app.open(nav::PageKind::Playlist(id));
+                }
+            }
+            "playlists" => {
+                for p in &app.playlists.lock().unwrap().list {
+                    eprintln!("[test] Playlist {}: {:?}", p.name, p.items.iter().map(|i| i.track.title.clone()).collect::<Vec<_>>());
+                }
             }
             "dump" => {
                 for (i, r) in app.page.lock().unwrap().rows.iter().enumerate() {

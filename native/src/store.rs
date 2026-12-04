@@ -34,6 +34,8 @@ pub struct Settings {
     pub sidebar_collapsed: bool,
     /// Wiedergabeleiste: alle Knöpfe statt Drei-Punkte-Menü
     pub all_player_buttons: bool,
+    /// Kurze Übergänge und Bewegungen in der Oberfläche
+    pub animations: bool,
     pub lastfm_scrobble: bool,
     pub test_channel: bool,
     pub output_device: String,
@@ -117,6 +119,7 @@ impl Default for Settings {
             download_quality: "high".into(),
             sidebar_collapsed: false,
             all_player_buttons: false,
+            animations: true,
             lastfm_scrobble: true,
             test_channel: false,
             output_device: String::new(),
