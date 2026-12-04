@@ -1,0 +1,691 @@
+// Rückblick als Story „Dein Sound“ (Vollbild über dem ganzen Fenster, siehe story.rs).
+// Animationen laufen nur, solange die Story offen ist, und sind kurz gehalten: Jede Folie wird
+// beim Wechsel neu erzeugt und spielt ihren Einstieg einmal ab (Software-Renderer, danach Ruhe).
+
+import { Icon, Icons } from "icons.slint";
+
+export struct StoryItem {
+    title: string,
+    subtitle: string,
+    // Zahl rechts („47×“, „312 Min.“)
+    value: string,
+    cover: image,
+    has-cover: bool,
+}
+
+export struct StorySource {
+    name: string,
+    label: string,
+    // Anteil (0–1) und Beginn im Ring (0–1)
+    share: float,
+    start: float,
+    color: color,
+}
+
+export global Story {
+    in property <bool> open;
+    // Folien in Reihenfolge: "intro", "time", "song", "top-songs", "artist", "top-artists",
+    // "new", "type", "moment", "sources", "end"
+    in property <[string]> slides;
+    in property <int> index;
+    // Dauer der laufenden Folie (0: bleibt stehen)
+    in property <duration> slide-duration: 7s;
+    // Hintergrund je Folie (aus den Covern)
+    in property <[color]> colors;
+    in property <color> accent: #ff4f7b;
+
+    in property <string> intro-title: "Dein Sound";
+    in property <string> intro-text;
+    // Kurz für Folien und Abschlussbild: „30 Tage“, „2026“, „Insgesamt“
+    in property <string> range-short;
+    in property <[StoryItem]> intro-covers;
+
+    in property <int> minutes;
+    in property <string> hours-text;
+    in property <string> compare-text;
+    // > 0 mehr, < 0 weniger als davor
+    in property <int> compare-sign;
+    in property <string> days-text;
+
+    in property <StoryItem> song;
+    in property <string> song-extra;
+    in property <[StoryItem]> top-songs;
+    in property <StoryItem> artist;
+    in property <string> artist-extra;
+    in property <[StoryItem]> top-artists;
+    in property <int> new-count;
+    in property <[StoryItem]> new-artists;
+
+    in property <string> type-title;
+    in property <string> type-text;
+    in property <string> type-extra;
+    in property <[float]> hours;
+    in property <int> peak-hour;
+
+    // "earworm" | "comeback"
+    in property <string> moment-kind;
+    in property <StoryItem> moment;
+    in property <string> moment-text;
+
+    in property <[StorySource]> sources;
+
+    // Abschlussbild wird gerade als PNG aufgenommen: Knöpfe und Leiste ausblenden
+    in property <bool> capturing;
+    in property <bool> music-muted;
+    in property <bool> music-on: true;
+
+    callback next();
+    callback previous();
+    callback close();
+    callback share-save();
+    callback share-copy();
+    callback save-playlist();
+    callback replay();
+    callback toggle-music();
+}
+
+// Tausenderpunkte (wie fmt in recap.rs)
+global StoryFmt {
+    public pure function group3(n: int) -> string {
+        if (n < 10) { return "00\{n}"; }
+        if (n < 100) { return "0\{n}"; }
+        return "\{n}";
+    }
+    public pure function fmt(n: int) -> string {
+        if (n < 1000) { return "\{n}"; }
+        if (n < 1000000) { return "\{Math.floor(n / 1000)}.\{group3(Math.mod(n, 1000))}"; }
+        return "\{Math.floor(n / 1000000)}.\{group3(Math.mod(Math.floor(n / 1000), 1000))}.\{group3(Math.mod(n, 1000))}";
+    }
+}
+
+component StoryCover inherits Rectangle {
+    in property <StoryItem> item;
+    in property <length> size: 56px;
+    in property <bool> round;
+    width: size;
+    height: size;
+    border-radius: round ? size / 2 : size * 0.08;
+    background: #ffffff22;
+    clip: true;
+    if item.has-cover: Image {
+        width: parent.width;
+        height: parent.height;
+        source: item.cover;
+        image-fit: cover;
+    }
+    if !item.has-cover: Icon {
+        path: Icons.music;
+        size: root.size * 0.45;
+        color: #ffffffaa;
+    }
+}
+
+// Überschrift klein über dem großen Text
+component Kicker inherits Text {
+    color: #ffffffcc;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: 1.5px;
+    horizontal-alignment: center;
+}
+
+component BigText inherits Text {
+    color: #ffffff;
+    font-size: 56px;
+    font-weight: 800;
+    wrap: word-wrap;
+    horizontal-alignment: center;
+}
+
+component SubText inherits Text {
+    color: #ffffffd9;
+    font-size: 20px;
+    wrap: word-wrap;
+    horizontal-alignment: center;
+}
+
+// Liste, die sich Zeile für Zeile aufbaut
+component RankList inherits VerticalLayout {
+    in property <[StoryItem]> items;
+    in property <bool> round;
+    in property <float> t;
+    spacing: 12px;
+    for item[i] in items: Rectangle {
+        property <float> a: max(0, min(1, root.t * (items.length + 2) - i - 0.5));
+        height: 68px;
+        opacity: a;
+        HorizontalLayout {
+            x: (1 - a) * 60px;
+            spacing: 16px;
+            Text {
+                width: 40px;
+                text: "\{i + 1}";
+                color: #ffffff;
+                font-size: 30px;
+                font-weight: 800;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+            }
+            StoryCover {
+                y: 4px;
+                item: item;
+                size: 60px;
+                round: root.round;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text { text: item.title; color: #fff; font-size: 20px; font-weight: 700; overflow: elide; }
+                if item.subtitle != "": Text { text: item.subtitle; color: #ffffffb3; font-size: 15px; overflow: elide; }
+            }
+            Text {
+                text: item.value;
+                color: #ffffffcc;
+                font-size: 18px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// Einstieg einer Folie: t läuft einmal von 0 bis 1
+component Slide inherits Rectangle {
+    in property <duration> intro: 1200ms;
+    out property <float> t: 0;
+    animate t { duration: intro; easing: ease-out; }
+    init => { t = 1; }
+}
+
+component IntroSlide inherits Slide {
+    VerticalLayout {
+        alignment: center;
+        spacing: 22px;
+        HorizontalLayout {
+            alignment: center;
+            spacing: 16px;
+            for item[i] in Story.intro-covers: StoryCover {
+                property <float> a: max(0, min(1, root.t * 2.2 - i * 0.25));
+                item: item;
+                size: 96px;
+                opacity: a;
+                y: (1 - a) * 120px * (Math.mod(i, 2) == 0 ? 1 : -1);
+            }
+        }
+        Rectangle { height: 12px; }
+        BigText {
+            text: Story.intro-title;
+            font-size: 84px;
+            opacity: root.t;
+        }
+        SubText {
+            text: Story.intro-text;
+            font-size: 24px;
+            opacity: max(0, root.t * 2 - 1);
+        }
+    }
+}
+
+component TimeSlide inherits Slide {
+    intro: 1600ms;
+    VerticalLayout {
+        alignment: center;
+        spacing: 14px;
+        Kicker { text: "DU HAST"; }
+        BigText {
+            text: StoryFmt.fmt(Math.round(Story.minutes * root.t));
+            font-size: 120px;
+        }
+        Kicker { text: "MINUTEN MUSIK GEHÖRT"; }
+        Rectangle { height: 18px; }
+        SubText { text: Story.hours-text; opacity: max(0, root.t * 2 - 1); }
+        if Story.compare-text != "": Rectangle {
+            height: 52px;
+            opacity: max(0, root.t * 3 - 2);
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                width: compare.preferred-width + 36px;
+                border-radius: 26px;
+                background: #ffffff26;
+                compare := Text {
+                    text: (Story.compare-sign > 0 ? "▲ " : Story.compare-sign < 0 ? "▼ " : "") + Story.compare-text;
+                    color: #fff;
+                    font-size: 19px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        SubText { text: Story.days-text; font-size: 17px; opacity: max(0, root.t * 3 - 2); }
+    }
+}
+
+component SongSlide inherits Slide {
+    property <length> cover-size: min(root.height * 0.42, 340px);
+    VerticalLayout {
+        alignment: center;
+        spacing: 14px;
+        Kicker { text: "DEIN SONG"; }
+        Rectangle {
+            height: cover-size + 20px;
+            StoryCover {
+                x: (parent.width - self.width) / 2;
+                y: 10px + (1 - root.t) * 160px;
+                item: Story.song;
+                size: cover-size;
+                opacity: root.t;
+                drop-shadow-blur: 40px;
+                drop-shadow-color: #00000080;
+            }
+        }
+        BigText { text: Story.song.title; font-size: 44px; opacity: root.t; }
+        SubText { text: Story.song.subtitle; opacity: root.t; }
+        Rectangle { height: 6px; }
+        BigText {
+            text: Story.song.value;
+            font-size: 64px;
+            opacity: max(0, root.t * 2 - 1);
+        }
+        SubText { text: Story.song-extra; font-size: 18px; opacity: max(0, root.t * 2 - 1); }
+    }
+}
+
+component ListSlide inherits Slide {
+    in property <string> kicker;
+    in property <string> heading;
+    in property <[StoryItem]> items;
+    in property <bool> round;
+    intro: 1800ms;
+    VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+        Kicker { text: kicker; }
+        BigText { text: heading; font-size: 46px; opacity: min(1, root.t * 3); }
+        Rectangle { height: 16px; }
+        HorizontalLayout {
+            alignment: center;
+            RankList {
+                width: min(root.width - 64px, 620px);
+                items: root.items;
+                round: root.round;
+                t: root.t;
+            }
+        }
+    }
+}
+
+component ArtistSlide inherits Slide {
+    property <length> image-size: min(root.height * 0.42, 320px);
+    VerticalLayout {
+        alignment: center;
+        spacing: 14px;
+        Kicker { text: "DEIN KÜNSTLER"; }
+        Rectangle {
+            height: image-size + 20px;
+            StoryCover {
+                x: (parent.width - self.width) / 2 - (1 - root.t) * 200px;
+                y: 10px;
+                item: Story.artist;
+                size: image-size;
+                round: true;
+                opacity: root.t;
+                drop-shadow-blur: 40px;
+                drop-shadow-color: #00000080;
+            }
+        }
+        BigText { text: Story.artist.title; font-size: 52px; opacity: root.t; }
+        BigText { text: Story.artist.value; font-size: 36px; opacity: max(0, root.t * 2 - 1); }
+        SubText { text: Story.artist-extra; font-size: 18px; opacity: max(0, root.t * 2 - 1); }
+    }
+}
+
+component NewSlide inherits Slide {
+    intro: 1600ms;
+    VerticalLayout {
+        alignment: center;
+        spacing: 12px;
+        Kicker { text: "NEU ENTDECKT"; }
+        BigText { text: StoryFmt.fmt(Math.round(Story.new-count * min(1, root.t * 1.5))); font-size: 110px; }
+        SubText { text: "Künstler hast du zum ersten Mal gehört"; }
+        Rectangle { height: 16px; }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 28px;
+            for item[i] in Story.new-artists: VerticalLayout {
+                property <float> a: max(0, min(1, root.t * 3 - 0.8 - i * 0.4));
+                spacing: 8px;
+                width: 150px;
+                opacity: a;
+                Rectangle {
+                    height: 130px;
+                    StoryCover {
+                        x: (parent.width - self.width) / 2;
+                        y: (1 - a) * 60px;
+                        item: item;
+                        size: 130px;
+                        round: true;
+                    }
+                }
+                Text { text: item.title; color: #fff; font-size: 17px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
+            }
+        }
+    }
+}
+
+component TypeSlide inherits Slide {
+    intro: 1600ms;
+    VerticalLayout {
+        alignment: center;
+        spacing: 12px;
+        Kicker { text: "DEIN HÖRTYP"; }
+        BigText { text: Story.type-title; font-size: 72px; opacity: min(1, root.t * 2.5); }
+        SubText { text: Story.type-text; opacity: min(1, root.t * 2.5); }
+        Rectangle { height: 22px; }
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: min(root.width - 80px, 640px);
+                height: 170px;
+                HorizontalLayout {
+                    spacing: 4px;
+                    for v[h] in Story.hours: Rectangle {
+                        property <float> grow: max(0, min(1, root.t * 1.8 - h / 24 * 0.8));
+                        Rectangle {
+                            y: parent.height - 24px - self.height;
+                            height: max(3px, (parent.height - 30px) * v * grow);
+                            border-radius: 3px;
+                            background: h == Story.peak-hour ? #ffffff : #ffffff66;
+                        }
+                        if Math.mod(h, 6) == 0: Text {
+                            y: parent.height - 18px;
+                            text: "\{h}";
+                            color: #ffffffb3;
+                            font-size: 12px;
+                        }
+                    }
+                }
+            }
+        }
+        SubText { text: Story.type-extra; font-size: 18px; opacity: max(0, root.t * 2 - 1); }
+    }
+}
+
+component MomentSlide inherits Slide {
+    property <length> cover-size: min(root.height * 0.36, 280px);
+    VerticalLayout {
+        alignment: center;
+        spacing: 14px;
+        Kicker { text: Story.moment-kind == "earworm" ? "DEIN OHRWURM" : "DEIN COMEBACK"; }
+        Rectangle {
+            height: cover-size + 20px;
+            StoryCover {
+                x: (parent.width - self.width) / 2;
+                y: 10px + (1 - root.t) * -140px;
+                item: Story.moment;
+                size: cover-size;
+                opacity: root.t;
+                drop-shadow-blur: 40px;
+                drop-shadow-color: #00000080;
+            }
+        }
+        BigText { text: Story.moment.title; font-size: 42px; opacity: root.t; }
+        SubText { text: Story.moment.subtitle; opacity: root.t; }
+        Rectangle { height: 6px; }
+        SubText { text: Story.moment-text; font-size: 24px; font-weight: 700; opacity: max(0, root.t * 2 - 1); }
+    }
+}
+
+// Ein Stück des Quellen-Rings (Bogen im 100×100-Feld)
+component Arc inherits Path {
+    in property <float> start;
+    in property <float> sweep;
+    in property <color> color;
+    property <angle> a0: (start * 360 - 90) * 1deg;
+    property <angle> a1: ((start + min(sweep, 0.9999)) * 360 - 90) * 1deg;
+    viewbox-width: 100;
+    viewbox-height: 100;
+    fill: transparent;
+    stroke: color;
+    stroke-width: 22px;
+    commands: sweep <= 0.0005 ? "" :
+        "M \{50 + 40 * Math.cos(a0)} \{50 + 40 * Math.sin(a0)} A 40 40 0 \{sweep > 0.5 ? 1 : 0} 1 \{50 + 40 * Math.cos(a1)} \{50 + 40 * Math.sin(a1)}";
+}
+
+component SourcesSlide inherits Slide {
+    intro: 1600ms;
+    property <length> ring: min(root.height * 0.42, 320px);
+    VerticalLayout {
+        alignment: center;
+        spacing: 14px;
+        Kicker { text: "DEINE QUELLEN"; }
+        BigText { text: "Woher deine Musik kommt"; font-size: 40px; }
+        Rectangle { height: 10px; }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 48px;
+            Rectangle {
+                width: ring;
+                height: ring;
+                for s in Story.sources: Arc {
+                    width: parent.width;
+                    height: parent.height;
+                    start: s.start * root.t;
+                    sweep: s.share * root.t;
+                    color: s.color;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 14px;
+                for s[i] in Story.sources: HorizontalLayout {
+                    spacing: 12px;
+                    opacity: max(0, min(1, root.t * 3 - 1 - i * 0.3));
+                    Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: 16px;
+                        height: 16px;
+                        border-radius: 8px;
+                        background: s.color;
+                    }
+                    VerticalLayout {
+                        Text { text: s.name; color: #fff; font-size: 20px; font-weight: 700; }
+                        Text { text: s.label; color: #ffffffb3; font-size: 15px; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component StoryButton inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    callback clicked;
+    height: 44px;
+    border-radius: 22px;
+    background: touch.has-hover ? #ffffff40 : #ffffff26;
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 8px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            path: root.icon;
+            size: 18px;
+            color: #fff;
+        }
+        Text { text: root.text; color: #fff; font-size: 15px; font-weight: 600; vertical-alignment: center; }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Abschluss: alles in einem Bild (das Bild wird beim Teilen genau hier ausgeschnitten –
+// Maße passend zu `card_rect` in story.rs halten)
+component EndSlide inherits Slide {
+    intro: 900ms;
+    property <length> ch: min(root.height - 190px, 660px);
+    property <length> cw: ch * 0.72;
+    property <float> k: ch / 660px;
+    card := Rectangle {
+        x: (root.width - cw) / 2;
+        y: 60px + (1 - root.t) * 40px;
+        width: cw;
+        height: ch;
+        opacity: root.t;
+        border-radius: Story.capturing ? 0px : 22px * k;
+        background: @linear-gradient(160deg, Story.colors[Story.slides.length - 1].brighter(0.25) 0%, Story.colors[Story.slides.length - 1].darker(0.45) 100%);
+        clip: true;
+        VerticalLayout {
+            padding: 26px * k;
+            spacing: 12px * k;
+            HorizontalLayout {
+                spacing: 10px * k;
+                Text { text: Story.intro-title; color: #fff; font-size: 26px * k; font-weight: 800; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: Story.range-short; color: #ffffffcc; font-size: 16px * k; font-weight: 600; vertical-alignment: center; }
+            }
+            HorizontalLayout {
+                spacing: 16px * k;
+                StoryCover { item: Story.song; size: 120px * k; }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px * k;
+                    Text { text: "Minuten gehört"; color: #ffffffb3; font-size: 14px * k; }
+                    Text { text: StoryFmt.fmt(Story.minutes); color: #fff; font-size: 40px * k; font-weight: 800; }
+                    Text { text: "Hörtyp"; color: #ffffffb3; font-size: 14px * k; }
+                    Text { text: Story.type-title; color: #fff; font-size: 20px * k; font-weight: 700; overflow: elide; }
+                }
+            }
+            HorizontalLayout {
+                spacing: 16px * k;
+                vertical-stretch: 1;
+                for list[li] in [{ title: "Top-Songs", items: Story.top-songs }, { title: "Top-Künstler", items: Story.top-artists }]: VerticalLayout {
+                    horizontal-stretch: 1;
+                    width: (cw - 52px * k - 16px * k) / 2;
+                    spacing: 6px * k;
+                    alignment: start;
+                    Text { text: list.title; color: #ffffffb3; font-size: 14px * k; font-weight: 600; }
+                    for item[i] in list.items: HorizontalLayout {
+                        spacing: 6px * k;
+                        Text { width: 16px * k; text: "\{i + 1}"; color: #fff; font-size: 15px * k; font-weight: 800; }
+                        Text { horizontal-stretch: 1; text: item.title; color: #fff; font-size: 15px * k; overflow: elide; }
+                    }
+                }
+            }
+            Text { text: "Wavely"; color: #ffffffb3; font-size: 14px * k; font-weight: 700; }
+        }
+    }
+    if !Story.capturing: HorizontalLayout {
+        x: 0;
+        y: card.y + ch + 22px;
+        width: root.width;
+        height: 44px;
+        alignment: center;
+        spacing: 10px;
+        opacity: max(0, root.t * 2 - 1);
+        StoryButton { text: "Bild speichern"; icon: Icons.download; clicked => { Story.share-save(); } }
+        StoryButton { text: "Bild kopieren"; icon: Icons.copy; clicked => { Story.share-copy(); } }
+        StoryButton { text: "Top-Songs als Playlist speichern"; icon: Icons.playlist-add; clicked => { Story.save-playlist(); } }
+        StoryButton { text: "Nochmal ansehen"; icon: Icons.refresh; clicked => { Story.replay(); } }
+    }
+}
+
+export component StoryView inherits Rectangle {
+    property <string> kind: Story.index < Story.slides.length ? Story.slides[Story.index] : "";
+    property <bool> last: Story.index >= Story.slides.length - 1;
+    property <duration> slide-start;
+    property <int> current: Story.index;
+    changed current => { slide-start = animation-tick(); }
+    init => { slide-start = animation-tick(); }
+
+    background: Story.index < Story.colors.length ? Story.colors[Story.index] : #2a1640;
+    animate background { duration: 450ms; easing: ease-in-out; }
+
+    // Etwas Tiefe: oben heller, unten dunkler
+    Rectangle {
+        background: @linear-gradient(180deg, #ffffff14 0%, #00000000 45%, #00000066 100%);
+    }
+
+    // Klick links: zurück, sonst weiter (Knöpfe liegen darüber)
+    TouchArea {
+        clicked => {
+            if (self.mouse-x < self.width * 0.3) {
+                Story.previous();
+            } else if (!last) {
+                Story.next();
+            }
+        }
+    }
+
+    if kind == "intro": IntroSlide { }
+    if kind == "time": TimeSlide { }
+    if kind == "song": SongSlide { }
+    if kind == "top-songs": ListSlide { kicker: "DEINE TOP-SONGS"; heading: "Davon konntest du nicht genug kriegen"; items: Story.top-songs; }
+    if kind == "artist": ArtistSlide { }
+    if kind == "top-artists": ListSlide { kicker: "DEINE TOP-KÜNSTLER"; heading: "Die hast du am meisten gehört"; items: Story.top-artists; round: true; }
+    if kind == "new": NewSlide { }
+    if kind == "type": TypeSlide { }
+    if kind == "moment": MomentSlide { }
+    if kind == "sources": SourcesSlide { }
+    if kind == "end": EndSlide { }
+
+    // Fortschritt oben: ein Stück je Folie
+    if !Story.capturing: HorizontalLayout {
+        x: 24px;
+        y: 18px;
+        width: root.width - 48px - 96px;
+        height: 4px;
+        spacing: 5px;
+        for s[i] in Story.slides: Rectangle {
+            border-radius: 2px;
+            background: #ffffff40;
+            Rectangle {
+                x: 0;
+                height: parent.height;
+                border-radius: 2px;
+                background: #ffffff;
+                width: i < Story.index ? parent.width
+                    : i > Story.index ? 0px
+                    : (last || Story.slide-duration <= 0ms) ? parent.width
+                    : parent.width * min(1, (animation-tick() - slide-start) / Story.slide-duration);
+            }
+        }
+    }
+
+    // Musik an/aus und Schließen
+    if !Story.capturing: HorizontalLayout {
+        x: root.width - 24px - 84px;
+        y: 8px;
+        width: 84px;
+        height: 36px;
+        spacing: 12px;
+        if Story.music-on: Rectangle {
+            width: 36px;
+            border-radius: 18px;
+            background: music-touch.has-hover ? #ffffff33 : #ffffff1a;
+            Icon { path: Story.music-muted ? Icons.mute : Icons.volume; size: 20px; color: #fff; }
+            music-touch := TouchArea { mouse-cursor: pointer; clicked => { Story.toggle-music(); } }
+        }
+        Rectangle {
+            width: 36px;
+            border-radius: 18px;
+            background: close-touch.has-hover ? #ffffff33 : #ffffff1a;
+            Icon { path: Icons.close; size: 20px; color: #fff; }
+            close-touch := TouchArea { mouse-cursor: pointer; clicked => { Story.close(); } }
+        }
+    }
+
+    // Hinweis zur Bedienung auf der ersten Folie
+    if kind == "intro" && !Story.capturing: Text {
+        x: 0;
+        y: root.height - 48px;
+        width: root.width;
+        horizontal-alignment: center;
+        text: "Klick oder → weiter · ← zurück · Esc beendet";
+        color: #ffffff99;
+        font-size: 14px;
+    }
+}

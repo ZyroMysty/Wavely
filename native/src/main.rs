@@ -30,6 +30,8 @@ mod soundcloud_view;
 mod spotify_engine;
 mod spotify_view;
 mod store;
+mod story;
+mod story_stats;
 mod together;
 mod instance;
 mod wavely;
@@ -152,6 +154,8 @@ pub struct App {
     pub listening: Mutex<Option<Listening>>,
     /// Zeitpunkt der letzten Sicherung der Warteschlange
     pub last_resume_save: Mutex<std::time::Instant>,
+    /// Rückblick als Story (story.rs)
+    pub story: story::StoryState,
 }
 
 /// Gerade gehörter Song: nur zusammenhängend gehörte Zeit zählt (wie stats.svelte.js)
@@ -777,17 +781,23 @@ impl App {
     // --- Speichern -----------------------------------------------------------
 
     pub fn save_resume(self: &Arc<Self>) {
+        // Während der Story die Warteschlange von vorher speichern (nicht die Story-Musik)
+        let snapshot = self.story_snapshot();
         let resume = {
             let s = self.state.lock().unwrap();
-            let index = s.index.unwrap_or(0);
+            let (queue, index, position, shuffle, repeat) = match &snapshot {
+                Some(snap) => (&snap.queue, snap.index, snap.position, snap.shuffle, snap.repeat),
+                None => (&s.queue, s.index, s.position, s.shuffle, s.repeat),
+            };
+            let index = index.unwrap_or(0);
             // Höchstens 300 Songs rund um den aktuellen
             let start = index.saturating_sub(50);
             store::Resume {
-                queue: s.queue.iter().skip(start).take(300).cloned().collect(),
+                queue: queue.iter().skip(start).take(300).cloned().collect(),
                 index: index - start,
-                position: s.position.floor(),
-                shuffle: s.shuffle,
-                repeat: s.repeat,
+                position: position.floor(),
+                shuffle,
+                repeat,
             }
         };
         *self.last_resume_save.lock().unwrap() = std::time::Instant::now();
@@ -935,6 +945,10 @@ impl App {
 
     /// Song läuft wirklich: Verlauf und Statistik
     fn started_playing(self: &Arc<Self>) {
+        // Hintergrundmusik der Story zählt nicht (Statistik, Verlauf, Last.fm, YouTube-Verlauf)
+        if self.story_music_active() {
+            return;
+        }
         let Some(track) = self.state.lock().unwrap().current().cloned() else { return };
         self.stats_flush();
         // Echte YouTube-Music-Songs auch im YouTube-Verlauf speichern
@@ -1064,6 +1078,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         store,
         listening: Mutex::new(None),
         last_resume_save: Mutex::new(std::time::Instant::now()),
+        story: Default::default(),
     });
     *app_slot.lock().unwrap() = Some(app.clone());
     errorlog::start(&app);
@@ -1233,6 +1248,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         a.ask_playlist_name(None);
     });
 
+    story::wire(&app, &ui);
     let a = app.clone();
     p.on_open_artist(move || a.open_current_artist());
     let a = app.clone();
