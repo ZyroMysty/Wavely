@@ -168,6 +168,9 @@ export global Menu {
     in property <bool> open;
     in property <length> x;
     in property <length> y;
+    // Oberkante des Knopfs, der das Menü geöffnet hat (-1px = keiner): passt das Menü nicht
+    // unter den Knopf, geht es über ihm auf statt ihn zu verdecken
+    in property <length> top: -1px;
     in property <[MenuItem]> items;
     callback pick(string);
     callback close();
@@ -1215,7 +1218,8 @@ export component AppWindow inherits Window {
             animate appear { duration: Theme.normal; easing: ease-out; }
             opacity: appear;
             x: max(8px, min(Menu.x, root.width - w - 8px));
-            y: max(8px, min(Menu.y, root.height - self.height - 8px)) - (1 - appear) * 8px;
+            property <bool> up: Menu.top >= 0 && Menu.y + self.height > root.height - 8px && Menu.top - self.height - 4px >= 8px;
+            y: (up ? Menu.top - self.height - 4px : max(8px, min(Menu.y, root.height - self.height - 8px))) - (1 - appear) * 8px;
             width: w;
             height: list.preferred-height;
             background: Theme.surface-2;

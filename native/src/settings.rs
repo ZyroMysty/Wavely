@@ -917,7 +917,7 @@ impl App {
     }
 
     /// Klick auf eine Auswahl-Zeile: Optionen als Menü
-    pub fn setting_select(self: &Arc<Self>, row: usize, x: f32, y: f32) {
+    pub fn setting_select(self: &Arc<Self>, row: usize, x: f32, y: f32, top: f32) {
         let options = self.page.lock().unwrap().rows.get(row).map(|r| r.cards.clone()).unwrap_or_default();
         let items: Vec<crate::MenuItem> = options
             .iter()
@@ -938,6 +938,7 @@ impl App {
             m.set_items(slint::ModelRc::from(std::rc::Rc::new(slint::VecModel::from(items))));
             m.set_x(x);
             m.set_y(y);
+            m.set_top(top);
             m.set_open(true);
         });
     }

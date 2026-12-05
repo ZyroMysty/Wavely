@@ -253,7 +253,11 @@ impl App {
     }
 
     pub fn close_menu(self: &Arc<Self>) {
-        self.ui(|ui| ui.global::<Menu>().set_open(false));
+        self.ui(|ui| {
+            let m = ui.global::<Menu>();
+            m.set_open(false);
+            m.set_top(-1.0);
+        });
     }
 
     /// Drei-Punkte-Menü der Wiedergabeleiste (seltene Knöpfe). Untermenüs öffnen an derselben Stelle.
@@ -598,6 +602,11 @@ impl App {
     /// Likes und Kontoname von YouTube Music laden
     /// Kleines Menü anzeigen (Einträge: Kennung, Text, Symbol)
     pub fn simple_menu(self: &Arc<Self>, entries: Vec<(String, String, &'static str)>, x: f32, y: f32) {
+        self.simple_menu_at(entries, x, y, -1.0);
+    }
+
+    /// Wie `simple_menu`, aber an einem Knopf (`top` = dessen Oberkante): passt es nicht darunter, geht es darüber auf
+    pub fn simple_menu_at(self: &Arc<Self>, entries: Vec<(String, String, &'static str)>, x: f32, y: f32, top: f32) {
         let items: Vec<crate::MenuItem> = entries
             .into_iter()
             .map(|(id, label, icon)| crate::MenuItem { id: id.into(), label: label.into(), icon: icon.into(), separator: false, chevron: false })
@@ -608,6 +617,7 @@ impl App {
             m.set_items(ModelRc::from(std::rc::Rc::new(VecModel::from(items))));
             m.set_x(x);
             m.set_y(y);
+            m.set_top(top);
             m.set_open(true);
         });
     }

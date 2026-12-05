@@ -1300,6 +1300,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let a = app.clone();
     pg.on_action(move |id| a.page_action(&id));
     let a = app.clone();
+    pg.on_action_at(move |id, x, y, top| {
+        // Stelle des Knopfs merken: Menüs, die er öffnet, gehen dort auf (home.rs)
+        *a.home.menu_at.lock().unwrap() = (x, y, top);
+        a.page_action(&id);
+    });
+    let a = app.clone();
     pg.on_input(move |id, value| a.setting_input(&id, &value));
     let a = app.clone();
     pg.on_track_menu(move |row, x, y| {
@@ -1432,7 +1438,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let a = app.clone();
     pg.on_reset_password(move |email| a.account_reset(email.to_string()));
     let a = app.clone();
-    pg.on_select(move |row, x, y| a.setting_select(row as usize, x, y));
+    pg.on_select(move |row, x, y, top| a.setting_select(row as usize, x, y, top));
     let a = app.clone();
     pg.on_eq_band(move |band, db| a.set_eq_band(band as usize, db));
 
@@ -1604,6 +1610,16 @@ fn run_test_steps(app: Arc<App>, steps: String) {
             "play" if !nums.is_empty() => app.page_play(nums[0]),
             "action" => app.page_action(arg),
             "back" => app.back(),
+            // click=x,y: Mausklick an dieser Stelle (logische Pixel im Fenster)
+            "click" if nums.len() == 2 => {
+                if let Some(ui) = app.ui.upgrade() {
+                    use slint::platform::{PointerEventButton, WindowEvent};
+                    let position = slint::LogicalPosition::new(nums[0] as f32, nums[1] as f32);
+                    ui.window().dispatch_event(WindowEvent::PointerMoved { position });
+                    ui.window().dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+                    ui.window().dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+                }
+            }
             "view" => app.show_view(arg),
             "menu" if !nums.is_empty() => {
                 if let Some((track, _)) = app.page_track(nums[0]) {
