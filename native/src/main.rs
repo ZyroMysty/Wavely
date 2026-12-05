@@ -1121,6 +1121,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !testing && instance::forward_to_running() {
         return Ok(());
     }
+    // „--quit“ (vom Installer): keine Wavely gelaufen, also nichts zu beenden
+    if std::env::args().any(|a| a == "--quit") {
+        return Ok(());
+    }
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let paths = host::Paths::init()?;
     errorlog::install_panic_hook(&paths.data);
@@ -1497,6 +1501,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !testing {
         let a = app.clone();
         instance::listen(move |args| {
+            // Installer/Update: laufende Wavely sauber beenden (speichert wie „Beenden“ im Infobereich)
+            if args.iter().any(|arg| arg == "--quit") {
+                let _ = slint::invoke_from_event_loop(|| {
+                    let _ = slint::quit_event_loop();
+                });
+                return;
+            }
             let a = a.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 #[cfg(windows)]
@@ -1584,7 +1595,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.save_settings();
     app.engine.send(Command::Stop);
     app.presence.lock().unwrap().shutdown();
-    Ok(())
+    // Wirklich beenden: hängende Hintergrund-Aufgaben dürfen den Prozess nicht am Leben halten
+    // (sonst kann ein Update die exe nicht ersetzen)
+    std::process::exit(0)
 }
 
 

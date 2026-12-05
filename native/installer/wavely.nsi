@@ -38,7 +38,32 @@ Function .onInit
 FunctionEnd
 
 Section "Wavely"
-  ; Bei Updates beendet sich Wavely selbst, bevor der Installer startet
+  ; Laufende Wavely beenden (läuft sie im Infobereich weiter, wäre die exe sonst gesperrt):
+  ; erst höflich (speichert Warteschlange und Statistik), nach ein paar Sekunden notfalls hart
+  ; (Ältere Versionen kennen „--quit“ noch nicht – deshalb nur schicken, wenn Wavely läuft)
+  nsExec::Exec 'cmd /c tasklist /FI "IMAGENAME eq wavely-native.exe" /NH | find /I "wavely-native.exe"'
+  Pop $R6
+  ${If} $R6 == 0
+  ${AndIf} ${FileExists} "$INSTDIR\wavely-native.exe"
+    nsExec::Exec '"$INSTDIR\wavely-native.exe" --quit'
+    Pop $R6
+    StrCpy $R5 0
+    ${Do}
+      Sleep 500
+      nsExec::Exec 'cmd /c tasklist /FI "IMAGENAME eq wavely-native.exe" /NH | find /I "wavely-native.exe"'
+      Pop $R6
+      ${If} $R6 != 0
+        ${Break}
+      ${EndIf}
+      IntOp $R5 $R5 + 1
+      ${If} $R5 >= 10
+        nsExec::Exec 'taskkill /F /IM wavely-native.exe'
+        Pop $R6
+        Sleep 500
+        ${Break}
+      ${EndIf}
+    ${Loop}
+  ${EndIf}
   SetOutPath "$INSTDIR"
   File "${SOURCE}\wavely-native.exe"
   File "${SOURCE}\yt-dlp.exe"
