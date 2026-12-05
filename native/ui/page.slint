@@ -312,6 +312,8 @@ export global Page {
     callback play(int);
     callback card(int, int);
     callback action(string);
+    // Knopf mit Stelle (für Menüs): links, unter dem Knopf, Oberkante des Knopfs
+    callback action-at(string, length, length, length);
     callback track-menu(int, length, length);
     // Wavely-Konto: Name, E-Mail, Passwort, "login" | "register"
     callback login(string, string, string, string);
@@ -319,7 +321,7 @@ export global Page {
     callback input(string, string);
     callback reset-password(string);
     // Auswahl-Zeile angeklickt (Zeile, Position fürs Menü)
-    callback select(int, length, length);
+    callback select(int, length, length, length);
     // Equalizer
     in property <[float]> eq-gains;
     callback eq-band(int, float);
@@ -630,7 +632,8 @@ export component PageView inherits Rectangle {
                             y: (parent.height - self.height) / 2;
                             primary: false;
                             text: row.cards[0].title;
-                            clicked => { Page.action(row.cards[0].id); }
+                            // Menü am Knopf ausrichten (rechtsbündig, Seite kann gescrollt sein)
+                            clicked => { Page.action-at(row.cards[0].id, self.absolute-position.x + self.width - 260px, self.absolute-position.y + self.height + 4px, self.absolute-position.y); }
                         }
                     }
                 }
@@ -690,7 +693,7 @@ export component PageView inherits Rectangle {
                             sel-touch := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => {
-                                    Page.select(ri, self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+                                    Page.select(ri, self.absolute-position.x, self.absolute-position.y + self.height + 4px, self.absolute-position.y);
                                 }
                             }
                         }
@@ -1159,7 +1162,7 @@ export component PageView inherits Rectangle {
                     text: button.title;
                     icon: button.subtitle;
                     clicked => {
-                        Page.action(button.id);
+                        Page.action-at(button.id, self.absolute-position.x, self.absolute-position.y + self.height + 4px, self.absolute-position.y);
                     }
                 }
             }

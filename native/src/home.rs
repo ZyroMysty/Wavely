@@ -145,8 +145,8 @@ pub struct HomeState {
     releases_tried: Mutex<Option<Instant>>,
     /// Stimmung → ID bei YouTube Music
     moods: Mutex<HashMap<String, String>>,
-    /// Stelle des offenen Auswahl-Menüs (bleibt beim Umschalten offen)
-    menu_at: Mutex<(f32, f32)>,
+    /// Stelle des zuletzt geklickten Knopfs (links, unter ihm, Oberkante); dort öffnen Auswahl-Menüs
+    pub menu_at: Mutex<(f32, f32, f32)>,
 }
 
 impl HomeState {
@@ -785,8 +785,6 @@ impl App {
             return true;
         }
         if action == "home-sections" || action == "home-moods" {
-            let (x, y) = self.home_menu_spot(action == "home-moods");
-            *self.home.menu_at.lock().unwrap() = (x, y);
             self.open_home_menu(action == "home-moods");
             return true;
         }
@@ -795,22 +793,6 @@ impl App {
             return true;
         }
         false
-    }
-
-    /// Wo das Auswahl-Menü aufgeht: auf der Startseite unter den Stimmungs-Knöpfen, sonst rechts oben
-    fn home_menu_spot(&self, moods: bool) -> (f32, f32) {
-        let on_home = matches!(self.current_page(), Some(PageKind::Home));
-        let width = self
-            .ui
-            .upgrade()
-            .map(|ui| ui.window().size().to_logical(ui.window().scale_factor()).width)
-            .unwrap_or(1200.0);
-        if moods && on_home {
-            let collapsed = self.settings.lock().unwrap().sidebar_collapsed;
-            (if collapsed { 120.0 } else { 340.0 }, 190.0)
-        } else {
-            ((width - 380.0).max(0.0), 120.0)
-        }
     }
 
     /// Menü mit Häkchen: Abschnitte bzw. Stimmungs-Knöpfe
@@ -825,8 +807,8 @@ impl App {
         } else {
             SECTIONS.iter().map(|(id, name)| (format!("home-section:{id}"), name.to_string(), check(section_on(&s, id)))).collect()
         };
-        let (x, y) = *self.home.menu_at.lock().unwrap();
-        self.simple_menu(entries, x, y);
+        let (x, y, top) = *self.home.menu_at.lock().unwrap();
+        self.simple_menu_at(entries, x, y, top);
     }
 
     /// Klick im Auswahl-Menü: umschalten, Menü bleibt offen
