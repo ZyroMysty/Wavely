@@ -18,6 +18,8 @@ impl App {
             (s.close_to_tray, s.close_hint_shown)
         };
         if !to_tray {
+            // Wirklich beenden, auch wenn noch ein anderes Fenster (Mini-Player) offen ist
+            let _ = slint::quit_event_loop();
             return slint::CloseRequestResponse::HideWindow;
         }
         if let Some(ui) = self.ui.upgrade() {

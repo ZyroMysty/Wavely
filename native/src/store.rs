@@ -47,7 +47,9 @@ pub struct Settings {
     pub mini_minimizes_main: bool,
     /// Beim automatischen Start mit Windows minimiert starten
     pub start_minimized: bool,
-    /// Fenster schließen = im Infobereich weiterlaufen (Musik spielt weiter)
+    /// Fenster schließen = im Infobereich weiterlaufen (Musik spielt weiter), Standard aus.
+    /// Eigener Schlüssel, damit der frühere Standard „an“ aus den Testversionen nicht nachwirkt.
+    #[serde(rename = "closeToTrayOptIn")]
     pub close_to_tray: bool,
     /// Hinweis „läuft im Hintergrund weiter“ wurde schon einmal gezeigt
     pub close_hint_shown: bool,
@@ -129,7 +131,7 @@ impl Default for Settings {
             mini_height: 104.0,
             mini_minimizes_main: true,
             start_minimized: true,
-            close_to_tray: true,
+            close_to_tray: false,
             close_hint_shown: false,
         }
     }
