@@ -300,6 +300,9 @@ impl App {
             }
             return;
         }
+        if self.home_menu_pick(id) {
+            return;
+        }
         if let Some(arg) = id.strip_prefix("together:") {
             self.together_action(arg);
             return;

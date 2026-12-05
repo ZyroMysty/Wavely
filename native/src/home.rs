@@ -48,6 +48,30 @@ pub const MOODS: &[(&str, &str, &[&str], &[&str])] = &[
     ("schlaf", "Einschlafen", &["schlaf", "sleep"], &["sleep", "schlaf", "lullaby", "ambient"]),
 ];
 
+/// Abschnitte der Startseite, die man abschalten kann
+const SECTIONS: &[(&str, &str)] = &[("continue", "Weiterhören"), ("mixes", "Tagesmixe"), ("releases", "Neu von deinen Künstlern")];
+
+fn section_on(s: &store::Settings, id: &str) -> bool {
+    match id {
+        "continue" => s.home_continue,
+        "mixes" => s.home_mixes,
+        "releases" => s.home_releases,
+        _ => false,
+    }
+}
+
+/// Einstellungen: gezeigte Abschnitte als kurzer Text
+pub fn sections_summary(s: &store::Settings) -> String {
+    let on: Vec<&str> = SECTIONS.iter().filter(|(id, _)| section_on(s, id)).map(|(_, name)| *name).collect();
+    if on.is_empty() { "Keine – nur Charts und deine Playlists".into() } else { on.join(", ") }
+}
+
+/// Einstellungen: gezeigte Stimmungs-Knöpfe als kurzer Text
+pub fn moods_summary(s: &store::Settings) -> String {
+    let on: Vec<&str> = MOODS.iter().filter(|m| s.home_moods.iter().any(|x| x == m.0)).map(|m| m.1).collect();
+    if on.is_empty() { "Ausgeblendet".into() } else { on.join(", ") }
+}
+
 /// Zuletzt gehörte Playlist, Album, Künstler, Radio, Mix oder Stimmung – mit Warteschlange und Stelle
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -121,6 +145,8 @@ pub struct HomeState {
     releases_tried: Mutex<Option<Instant>>,
     /// Stimmung → ID bei YouTube Music
     moods: Mutex<HashMap<String, String>>,
+    /// Stelle des offenen Auswahl-Menüs (bleibt beim Umschalten offen)
+    menu_at: Mutex<(f32, f32)>,
 }
 
 impl HomeState {
@@ -257,6 +283,15 @@ pub fn top_sections(app: &Arc<App>, p: &mut PageData) {
             })
             .collect();
         if !chips.is_empty() {
+            let mut chips = chips;
+            // Kleiner Knopf am Ende: Auswahl der Stimmungen direkt hier ändern
+            chips.push(CardData {
+                title: "Anpassen".into(),
+                subtitle: icon::EDIT.into(),
+                art: None,
+                round: false,
+                target: Target::Action("home-moods".into()),
+            });
             p.rows.push(RowData { kind: "buttons", cards: chips, ..Default::default() });
         }
     }
@@ -749,11 +784,78 @@ impl App {
             self.play_mood(id);
             return true;
         }
+        if action == "home-sections" || action == "home-moods" {
+            let (x, y) = self.home_menu_spot(action == "home-moods");
+            *self.home.menu_at.lock().unwrap() = (x, y);
+            self.open_home_menu(action == "home-moods");
+            return true;
+        }
         if action == "mix-save" {
             self.save_mix();
             return true;
         }
         false
+    }
+
+    /// Wo das Auswahl-Menü aufgeht: auf der Startseite unter den Stimmungs-Knöpfen, sonst rechts oben
+    fn home_menu_spot(&self, moods: bool) -> (f32, f32) {
+        let on_home = matches!(self.current_page(), Some(PageKind::Home));
+        let width = self
+            .ui
+            .upgrade()
+            .map(|ui| ui.window().size().to_logical(ui.window().scale_factor()).width)
+            .unwrap_or(1200.0);
+        if moods && on_home {
+            let collapsed = self.settings.lock().unwrap().sidebar_collapsed;
+            (if collapsed { 120.0 } else { 340.0 }, 190.0)
+        } else {
+            ((width - 380.0).max(0.0), 120.0)
+        }
+    }
+
+    /// Menü mit Häkchen: Abschnitte bzw. Stimmungs-Knöpfe
+    fn open_home_menu(self: &Arc<Self>, moods: bool) {
+        let s = self.settings.lock().unwrap().clone();
+        let check = |on: bool| if on { icon::CHECK } else { "" };
+        let entries: Vec<(String, String, &'static str)> = if moods {
+            MOODS
+                .iter()
+                .map(|m| (format!("home-mood:{}", m.0), m.1.to_string(), check(s.home_moods.iter().any(|x| x == m.0))))
+                .collect()
+        } else {
+            SECTIONS.iter().map(|(id, name)| (format!("home-section:{id}"), name.to_string(), check(section_on(&s, id)))).collect()
+        };
+        let (x, y) = *self.home.menu_at.lock().unwrap();
+        self.simple_menu(entries, x, y);
+    }
+
+    /// Klick im Auswahl-Menü: umschalten, Menü bleibt offen
+    pub fn home_menu_pick(self: &Arc<Self>, id: &str) -> bool {
+        let moods = if let Some(mood) = id.strip_prefix("home-mood:") {
+            let mut s = self.settings.lock().unwrap();
+            if s.home_moods.iter().any(|m| m == mood) {
+                s.home_moods.retain(|m| m != mood);
+            } else {
+                s.home_moods.push(mood.to_string());
+            }
+            true
+        } else if let Some(section) = id.strip_prefix("home-section:") {
+            let mut s = self.settings.lock().unwrap();
+            match section {
+                "continue" => s.home_continue = !s.home_continue,
+                "mixes" => s.home_mixes = !s.home_mixes,
+                "releases" => s.home_releases = !s.home_releases,
+                _ => return false,
+            }
+            false
+        } else {
+            return false;
+        };
+        self.save_settings();
+        self.open_home_menu(moods);
+        self.settings_changed();
+        refresh_home(self);
+        true
     }
 
     /// Gerade von der angezeigten Seite (Playlist, Album, Künstler, Mix …) abgespielt: merken

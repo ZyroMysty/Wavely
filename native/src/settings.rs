@@ -276,13 +276,8 @@ fn full_page(app: &Arc<App>) -> PageData {
 
     // Startseite
     p.heading("Startseite");
-    p.toggle("homeContinue", "Weiterhören", "Zuletzt gehörte Playlists, Alben, Radios und Songs – ein Klick spielt an der alten Stelle weiter", s.home_continue);
-    p.toggle("homeMixes", "Tagesmixe", "Jeden Tag neue Mixe aus deinen Lieblingssongs und ähnlicher Musik", s.home_mixes);
-    p.toggle("homeReleases", "Neu von deinen Künstlern", "Neue Alben und Singles der letzten vier Wochen von Künstlern, die du oft hörst", s.home_releases);
-    for (i, (id, name, _, _)) in crate::home::MOODS.iter().enumerate() {
-        let hint = if i == 0 { "Stimmungs-Knöpfe oben auf der Startseite: ein Klick spielt passende Musik" } else { "" };
-        p.toggle(&format!("mood:{id}"), &format!("Knopf „{name}“"), hint, s.home_moods.iter().any(|m| m == id));
-    }
+    p.button("home-sections", "Abschnitte der Startseite", &crate::home::sections_summary(&s), "Auswählen");
+    p.button("home-moods", "Stimmungs-Knöpfe", &crate::home::moods_summary(&s), "Anpassen");
 
     // Wiedergabe
     p.heading("Wiedergabe");
@@ -659,19 +654,6 @@ impl App {
             self.set_spotify_client_id(None);
             return true;
         }
-        if let Some(id) = action.strip_prefix("toggle:mood:") {
-            {
-                let mut s = self.settings.lock().unwrap();
-                if s.home_moods.iter().any(|m| m == id) {
-                    s.home_moods.retain(|m| m != id);
-                } else {
-                    s.home_moods.push(id.to_string());
-                }
-            }
-            self.save_settings();
-            self.settings_changed();
-            return true;
-        }
         if let Some(id) = action.strip_prefix("toggle:module:") {
             {
                 let mut s = self.settings.lock().unwrap();
@@ -731,9 +713,6 @@ impl App {
                     // Tagesmixe neu mischen
                     self.home.mixes.lock().unwrap().day.clear();
                 }
-                ("homeContinue", None) => s.home_continue = !s.home_continue,
-                ("homeMixes", None) => s.home_mixes = !s.home_mixes,
-                ("homeReleases", None) => s.home_releases = !s.home_releases,
                 ("playbackRate", Some(v)) => s.playback_rate = v.parse().unwrap_or(1.0),
                 ("outputDevice", Some(v)) => s.output_device = v,
                 ("eqPreset", Some(v)) => {
