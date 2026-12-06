@@ -1,11 +1,11 @@
 {
-  "version": "1.0.2",
-  "notes": "- Fehler werden automatisch gemeldet (Fehlertext, Wavely-Version, laufender Song und offene Seite), damit sie schneller behoben werden können – abschaltbar unter Einstellungen → Über Wavely → „Fehler automatisch melden“",
-  "pub_date": "2026-12-03T22:39:03.455Z",
+  "version": "1.1.0",
+  "notes": "- Neue Startseite: Weiterhören an der alten Stelle, Tagesmixe, Neues von deinen Künstlern und Stimmungs-Knöpfe\n- „Dein Sound“: dein Rückblick als Story\n- Freunde: sehen, was sie hören, Songs schicken und zum Zusammenhören einladen\n- Wavely-Symbol neben der Uhr, auf Wunsch läuft die Musik beim Schließen weiter\n- Smart Shuffle und Hinweis bei doppelten Songs\n- Songs per Ziehen auf Playlists und in die Warteschlange\n- Weichere Animationen und verständlichere Fehlermeldungen",
+  "pub_date": "2026-12-06T00:48:46.555Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NFpzRUhwQ09QZ0EveUpIZDVZRlJ1aHI2QVZkS2NsQkpnWUppN2xlYnh2Y2ROYUZkWjVxSDdKc3RKcVlqcWJsSDdESnVPNDVKREZsSWJ0QmNMOFVKMndjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzM3NTI2CWZpbGU6V2F2ZWx5XzEuMC4yX3g2NC1zZXR1cC5leGUKVkVHU0lhc2tnUWxzb3B3T0FtZWd1dmVJSEF2UnhUR3VPQkFubjV3QU8xWmx2ekhwNzVJckI4bnhSeXVwUmlMMUhHRUNmT3hISVVJTkpaWE1uajdTQmc9PQo=",
-      "url": "https://github.com/ZyroMysty/Wavely/releases/download/v1.0.2/Wavely_1.0.2_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NGJOUmhVeEl3N2FvNzVybkJQUnc3b1VzUk8vQkQ3eHZXV2Jldk9YZ2FnSnRtSm1BTHhWc3N6U2dFT0RlL0x1NkxaejN2T013RStrbnByUlVjVUxYZGcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTE4MTAzCWZpbGU6V2F2ZWx5XzEuMS4wX3g2NC1zZXR1cC5leGUKWUJod0ZBWjNIMzQ4c3Y3K2pkdzZxaGJ3eVR6dEhaellITjZ4Nmxmd29SRnEzZXphbGlaZjkzcUtRb3dlejdvZlNxZWVzV05sMjNRMU1iWnp0WHZ0RHc9PQo=",
+      "url": "https://github.com/ZyroMysty/Wavely/releases/download/v1.1.0/Wavely_1.1.0_x64-setup.exe"
     }
   }
 }
