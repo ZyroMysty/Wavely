@@ -3,10 +3,12 @@
 Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen wird daraus der Abschnitt der neuen Version; dessen Text zeigt Wavely im Update-Hinweis an.
 
 ## Unveröffentlicht
+
+## 1.1.0 – 2026-12-06
 - Neue Startseite: Weiterhören an der alten Stelle, Tagesmixe, Neues von deinen Künstlern und Stimmungs-Knöpfe
 - „Dein Sound“: dein Rückblick als Story
 - Freunde: sehen, was sie hören, Songs schicken und zum Zusammenhören einladen
-- Wavely-Symbol neben der Uhr, Musik läuft beim Schließen weiter
+- Wavely-Symbol neben der Uhr, auf Wunsch läuft die Musik beim Schließen weiter
 - Smart Shuffle und Hinweis bei doppelten Songs
 - Songs per Ziehen auf Playlists und in die Warteschlange
 - Weichere Animationen und verständlichere Fehlermeldungen
