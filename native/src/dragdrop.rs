@@ -84,6 +84,11 @@ impl App {
     }
 
     pub(crate) fn queue_insert_now(self: &Arc<Self>, tracks: Vec<Track>, gap: usize) {
+        self.queue_insert_with(tracks, gap, true);
+    }
+
+    /// `notify`: Meldung „… hinzugefügt“ zeigen
+    pub(crate) fn queue_insert_with(self: &Arc<Self>, tracks: Vec<Track>, gap: usize, notify: bool) {
         if tracks.is_empty() {
             return;
         }
@@ -114,7 +119,8 @@ impl App {
         }
         self.sync_queue();
         self.sync_player();
-        if n == 1 {
+        if !notify {
+        } else if n == 1 {
             self.toast(&format!("„{first}“ zur Warteschlange hinzugefügt"), false);
         } else {
             self.toast(&format!("{n} Songs zur Warteschlange hinzugefügt"), false);

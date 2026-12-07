@@ -50,6 +50,9 @@ impl App {
     }
 
     fn show_toast(self: &Arc<Self>, text: &str, error: bool, retry: Option<(&'static str, Arc<dyn Fn() + Send + Sync>)>) {
+        if std::env::var_os("WAVELY_TEST_STEPS").is_some() {
+            eprintln!("[toast] {text}");
+        }
         let token = self.toast_token.fetch_add(1, Ordering::SeqCst) + 1;
         let can_retry = retry.is_some();
         let label = retry.as_ref().map(|(l, _)| *l).unwrap_or("Erneut versuchen");

@@ -625,12 +625,15 @@ impl App {
                 let tracks: Vec<Track> = tracks.into_iter().filter_map(|t| serde_json::from_value(t).ok()).collect();
                 let Some(first) = tracks.first().map(|t| t.title.clone()) else { return };
                 let n = tracks.len();
-                if next {
-                    let at = self.state.lock().unwrap().index.map_or(0, |i| i + 1);
-                    self.queue_insert_now(tracks, at);
-                } else {
-                    self.queue_append(tracks);
-                }
+                let at = {
+                    let s = self.state.lock().unwrap();
+                    if next {
+                        s.index.map_or(0, |i| i + 1)
+                    } else {
+                        s.auto_from.unwrap_or(s.queue.len()).min(s.queue.len())
+                    }
+                };
+                self.queue_insert_with(tracks, at, false);
                 if n == 1 {
                     self.toast(&format!("{from} hat „{first}“ hinzugefügt"), false);
                 } else {
