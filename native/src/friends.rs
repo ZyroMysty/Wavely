@@ -442,6 +442,11 @@ pub fn page(app: &Arc<App>) -> PageData {
         }
     }
 
+    // Punkte dieser Woche im Vergleich (points.rs)
+    if let Some(session) = app.account.logged_in() {
+        crate::points::ranking_section(app, &mut p, &session.uid);
+    }
+
     p.heading("Deine Freunde");
     let friends = f.friends.lock().unwrap().clone();
     let activity = f.activity.lock().unwrap().clone();
@@ -731,6 +736,8 @@ impl App {
         if changed {
             self.friends_refresh_page();
         }
+        // Rangliste: Punkte der Freunde (seltener)
+        self.points_fetch_friends().await;
     }
 
     /// Freunde-Seite wird angezeigt: Aktivität holen und alle 30 Sekunden auffrischen, solange sie offen ist

@@ -169,7 +169,9 @@ impl Account {
         *self.token.lock().await = Some((id_token.clone(), Instant::now()));
         // Freunde: Code, Aktivität, Freundschaften und Nachrichten
         crate::friends::delete_cloud_data(self, &session.uid).await;
-        for collection in ["plays", "playlists", "blocks"] {
+        // Punktestand für Freunde
+        let _ = self.delete_doc(&format!("scores/{}", session.uid)).await;
+        for collection in ["plays", "playlists", "blocks", "points"] {
             let path = format!("users/{}/{collection}", session.uid);
             // Seitenweise (höchstens 300 je Abfrage), bis nichts mehr da ist
             for _ in 0..1000 {
@@ -564,16 +566,22 @@ impl Account {
 
     /// Hör-Einträge anderer Geräte seit `since` (ms)
     pub async fn fetch_plays(&self, uid: &str, since: u64, device: &str) -> Result<Vec<Value>, String> {
+        self.fetch_recent(uid, "plays", "at", since, device).await
+    }
+
+    /// Einträge anderer Geräte aus `users/{uid}/{collection}`, deren Serverzeit `field` nach
+    /// `since` (ms) liegt (ohne `dev` und `field`)
+    pub async fn fetch_recent(&self, uid: &str, collection: &str, field: &str, since: u64, device: &str) -> Result<Vec<Value>, String> {
         let url = format!(
             "https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents/users/{uid}:runQuery"
         );
         let seconds = since / 1000;
         let body = json!({
             "structuredQuery": {
-                "from": [{ "collectionId": "plays" }],
-                "where": { "fieldFilter": { "field": { "fieldPath": "at" }, "op": "GREATER_THAN",
+                "from": [{ "collectionId": collection }],
+                "where": { "fieldFilter": { "field": { "fieldPath": field }, "op": "GREATER_THAN",
                     "value": { "timestampValue": format_timestamp(seconds) } } },
-                "orderBy": [{ "field": { "fieldPath": "at" } }]
+                "orderBy": [{ "field": { "fieldPath": field } }]
             }
         });
         let value = self.post(&url, body).await?;
@@ -587,8 +595,11 @@ impl Account {
             .filter(|p| p["dev"].as_str() != Some(device))
             .map(|mut p| {
                 if let Some(obj) = p.as_object_mut() {
-                    obj.remove("dev");
-                    obj.remove("at");
+                    // Buchungen (Punkte) brauchen das Gerät, Hör-Einträge nicht
+                    if collection == "plays" {
+                        obj.remove("dev");
+                    }
+                    obj.remove(field);
                 }
                 p
             })
@@ -781,6 +792,10 @@ impl App {
             self.take_remote_plays(foreign);
         }
         session.downloaded_at = started.saturating_sub(60_000);
+        // Punkte: Buchungen abgleichen, Stand für Freunde (Fehler hier halten den Rest nicht auf)
+        if let Err(e) = self.points_sync().await {
+            eprintln!("[punkte] Abgleich fehlgeschlagen: {e}");
+        }
         // Sitzung (Fortschritt) speichern, ohne das Token zu überschreiben
         if let Some(s) = self.account.session.lock().unwrap().as_mut() {
             s.downloaded_at = session.downloaded_at;
@@ -799,6 +814,8 @@ impl App {
         }
         fresh.sort_by_key(|p| p["t"].as_u64().unwrap_or(0));
         self.store.append_plays(&fresh);
+        // Auf anderen Geräten gehörte Songs gelten hier ab jetzt auch als bekannt
+        self.points.invalidate_known();
         let history = {
             let mut h = self.history.lock().unwrap();
             let seen: std::collections::HashSet<String> = h.iter().map(|e| format!("{}:{}", e.played_at, e.track.id)).collect();
@@ -852,6 +869,7 @@ impl App {
     pub fn account_logout(self: &Arc<Self>) {
         self.sync_generation.fetch_add(1, Ordering::SeqCst);
         self.friends_logout();
+        self.points.reset_cloud();
         self.account.logout();
         *self.sync_status.lock().unwrap() = String::new();
         self.settings_changed();

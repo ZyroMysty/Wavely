@@ -151,6 +151,30 @@ service cloud.firestore {
     }
     // Blockierte Personen liegen unter users/{uid}/blocks/{uid} (Regel „Eigene Daten“ oben)
 
+    // --- Punkte ---------------------------------------------------------------------------
+    // Die Buchungen selbst liegen unter users/{uid}/points/{id} (Regel „Eigene Daten“ oben).
+    // Punktestand für die Rangliste: schreiben nur ich, lesen nur ich und meine Freunde.
+    // Höchstwerte wie in Wavely: 100 neue Songs × 10 Punkte am Tag
+    function points(v, max) {
+      return v is int && v >= 0 && v <= max;
+    }
+    match /scores/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || areFriends(request.auth.uid, uid));
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'week', 'weekKey', 'month', 'monthKey', 'total', 'at'])
+        && shortName(request.resource.data.name)
+        && points(request.resource.data.week, 7000)
+        && points(request.resource.data.month, 31000)
+        && request.resource.data.total is int
+        && request.resource.data.total >= request.resource.data.week
+        && request.resource.data.total >= request.resource.data.month
+        && request.resource.data.weekKey is int
+        && request.resource.data.monthKey is int
+        && request.resource.data.at is int;
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
     // Zusammen hören: Wer den Code kennt (und angemeldet ist), darf mitlesen; ändern darf nur der Gastgeber
     match /rooms/{code} {
       allow read: if request.auth != null;
