@@ -297,6 +297,8 @@ component CardGrid inherits Rectangle {
 export global Page {
     in property <[PageRow]> rows;
     in property <bool> can-go-back;
+    // Songs stehen in der eigenen Reihenfolge (nicht sortiert): Ziehen zum Umordnen erlaubt
+    in property <bool> custom-order: true;
     in property <bool> loading;
     in property <string> error;
     // Index des laufenden Songs unter den Songs der Seite (-1: keiner)

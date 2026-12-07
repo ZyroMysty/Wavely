@@ -32,6 +32,7 @@ mod problem;
 mod services;
 mod settings;
 mod shuffle;
+mod sort;
 mod soundcloud_view;
 #[cfg(windows)]
 mod spotify_engine;
@@ -1824,6 +1825,11 @@ fn run_test_steps(app: Arc<App>, steps: String) {
                     eprintln!("[test] Playlist {}: {:?}", p.name, p.items.iter().map(|i| i.track.title.clone()).collect::<Vec<_>>());
                 }
             }
+            // Songs der Seite in angezeigter Reihenfolge
+            "tracks" => eprintln!(
+                "[test] Songs der Seite: {:?}",
+                app.page.lock().unwrap().tracks.iter().map(|t| t.title.clone()).collect::<Vec<_>>()
+            ),
             "dump" => {
                 for (i, r) in app.page.lock().unwrap().rows.iter().enumerate() {
                     eprintln!("[test] Zeile {i}: {} {:?} ({} Kacheln)", r.kind, r.text, r.cards.len());

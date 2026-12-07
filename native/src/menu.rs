@@ -304,7 +304,7 @@ impl App {
             }
             return;
         }
-        if self.home_menu_pick(id) {
+        if self.home_menu_pick(id) || self.sort_menu_pick(id) {
             return;
         }
         if let Some(arg) = id.strip_prefix("together:") {

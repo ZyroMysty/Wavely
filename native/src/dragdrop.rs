@@ -46,12 +46,21 @@ impl App {
             }
             "page" => {
                 let Some(PageKind::Playlist(id)) = self.current_page() else { return };
+                // Sortiert angezeigt: keine Einfügestelle (die Oberfläche bietet dann auch keine an)
+                if !self.ui.upgrade().is_none_or(|ui| ui.global::<crate::Page>().get_custom_order()) {
+                    return;
+                }
+                // Angezeigte Zeile → Eintrag der Playlist (Doppelte können zusammengefasst sein)
+                let entry = |track: &Track| {
+                    self.playlists.lock().unwrap().get(&id).and_then(|p| p.items.iter().position(|i| crate::dedupe::same_entry(&i.track, track)))
+                };
                 // Einfügestelle: Zeile * 2 (+1 = darunter) → Lücke in der Playlist
                 let gap = (at >= 0)
-                    .then(|| self.page_track((at / 2) as usize).map(|(_, i)| i + (at % 2) as usize))
+                    .then(|| self.page_track((at / 2) as usize).map(|(t, i)| entry(&t).unwrap_or(i) + (at % 2) as usize))
                     .flatten();
                 if source == "page" {
-                    let (Some(gap), Some((_, index))) = (gap, self.page_track(from)) else { return };
+                    let (Some(gap), Some((t, index))) = (gap, self.page_track(from)) else { return };
+                    let index = entry(&t).unwrap_or(index);
                     let moved = self.playlists.lock().unwrap().move_item(&id, index, gap);
                     if moved {
                         self.playlists_changed();
