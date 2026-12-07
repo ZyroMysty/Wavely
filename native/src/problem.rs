@@ -255,11 +255,21 @@ impl Problem {
 
     /// Fehlerbericht: technische Meldung mit erkannter Ursache vorne (für die Admin-Übersicht)
     pub fn report(&self, area: &str) {
-        crate::errorlog::report(area, &self.report_message());
+        if self.worth_reporting() {
+            crate::errorlog::report(area, &self.report_message());
+        }
     }
 
     pub fn report_with(&self, area: &str, context: String) {
-        crate::errorlog::report_with(area, &self.report_message(), Some(context));
+        if self.worth_reporting() {
+            crate::errorlog::report_with(area, &self.report_message(), Some(context));
+        }
+    }
+
+    /// „Ab 18 – bitte anmelden“ ist kein Fehler von Wavely, sondern nur ein Hinweis. Mit
+    /// Anmeldung wird daraus „Anmeldung abgelaufen“ und weiter gemeldet.
+    pub fn worth_reporting(&self) -> bool {
+        self.cause != Cause::AgeRestricted
     }
 
     fn report_message(&self) -> String {
