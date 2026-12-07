@@ -429,6 +429,9 @@ impl App {
     }
 
     pub fn play_next(self: &Arc<Self>, track: Track) {
+        if self.together_intercept(crate::together::Ctl::Add { tracks: vec![track.clone()], next: true }) {
+            return;
+        }
         let empty = {
             let mut s = self.state.lock().unwrap();
             match s.index {
@@ -450,6 +453,9 @@ impl App {
 
     /// Vor den Autoplay-Vorschlägen anhängen
     pub fn add_to_queue(self: &Arc<Self>, track: Track) {
+        if self.together_intercept(crate::together::Ctl::Add { tracks: vec![track.clone()], next: false }) {
+            return;
+        }
         let empty = {
             let mut s = self.state.lock().unwrap();
             if s.index.is_none() {
@@ -473,6 +479,13 @@ impl App {
     }
 
     pub fn remove_from_queue(self: &Arc<Self>, index: usize) {
+        if self.together_intercept(crate::together::Ctl::Remove(index)) {
+            return;
+        }
+        self.remove_from_queue_now(index);
+    }
+
+    pub(crate) fn remove_from_queue_now(self: &Arc<Self>, index: usize) {
         {
             let mut s = self.state.lock().unwrap();
             if Some(index) == s.index || index >= s.queue.len() {

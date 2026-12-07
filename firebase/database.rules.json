@@ -1,0 +1,49 @@
+{
+  "rules": {
+    "clock": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.isNumber() && newData.val() === now"
+      }
+    },
+    "rooms": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && (data.exists() ? data.child('host').val() === auth.uid : newData.child('host').val() === auth.uid)",
+        ".validate": "$code.matches(/^[A-Z2-9]{6}$/) && newData.hasChildren(['host', 'hostName'])",
+        "host": { ".validate": "newData.isString() && (!data.exists() || newData.val() === data.val())" },
+        "hostName": { ".validate": "newData.isString() && newData.val().length <= 100" },
+        "hostSeen": { ".validate": "newData.isNumber()" },
+        "perms": {
+          ".validate": "newData.hasChildren(['add', 'control', 'order'])",
+          "add": { ".validate": "newData.isBoolean()" },
+          "control": { ".validate": "newData.isBoolean()" },
+          "order": { ".validate": "newData.isBoolean()" },
+          "$other": { ".validate": false }
+        },
+        "state": {},
+        "queue": {},
+        "members": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && root.child('rooms').child($code).child('host').exists()",
+            ".validate": "newData.hasChildren(['name', 'mode'])",
+            "name": { ".validate": "newData.isString() && newData.val().length <= 100" },
+            "mode": { ".validate": "newData.val() === 'listen' || newData.val() === 'remote'" },
+            "lastSeen": { ".validate": "newData.isNumber() && newData.val() <= now" },
+            "$other": { ".validate": false }
+          }
+        },
+        "commands": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && root.child('rooms').child($code).child('members').child($uid).exists()",
+            "$id": {
+              ".validate": "newData.hasChild('type') && newData.child('type').isString() && newData.child('type').val().length <= 20"
+            }
+          }
+        },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}

@@ -233,7 +233,13 @@ impl Account {
     }
 
     /// Gültiges ID-Token (wird nach ~50 Minuten erneuert)
-    async fn id_token(&self) -> Result<String, String> {
+    pub(crate) async fn id_token(&self) -> Result<String, String> {
+        // Testmodus gegen den Firebase-Emulator: fester (unsignierter) Token
+        if std::env::var_os("WAVELY_TEST_STEPS").is_some() {
+            if let Ok(token) = std::env::var("WAVELY_TEST_ID_TOKEN") {
+                return Ok(token);
+            }
+        }
         let mut token = self.token.lock().await;
         if let Some((t, at)) = token.as_ref() {
             if at.elapsed() < Duration::from_secs(50 * 60) {

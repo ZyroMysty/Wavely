@@ -75,6 +75,18 @@ impl App {
         if tracks.is_empty() {
             return;
         }
+        if self.together_member().is_some() {
+            let next = self.state.lock().unwrap().index.is_some_and(|i| gap == i + 1);
+            self.together_intercept(crate::together::Ctl::Add { tracks, next });
+            return;
+        }
+        self.queue_insert_now(tracks, gap);
+    }
+
+    pub(crate) fn queue_insert_now(self: &Arc<Self>, tracks: Vec<Track>, gap: usize) {
+        if tracks.is_empty() {
+            return;
+        }
         let n = tracks.len();
         let first = tracks[0].title.clone();
         let empty = {

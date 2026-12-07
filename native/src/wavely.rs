@@ -410,6 +410,7 @@ impl App {
                 self.playlist_add_now(&target["dup-add:".len()..], tracks);
             }
             Some(target) if target == "together" => self.together_join(value),
+            Some(target) if target == "together-remote" => self.together_join_as(value, crate::together::Mode::Remote),
             Some(target) if target == "friend-add" => self.friend_add(value),
             Some(target) if target == "youtube-new" => {
                 let tracks = std::mem::take(&mut *self.dialog_tracks.lock().unwrap());

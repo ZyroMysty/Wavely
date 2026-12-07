@@ -39,6 +39,7 @@ mod spotify_view;
 mod store;
 mod story;
 mod story_stats;
+mod rtdb;
 mod together;
 #[cfg(windows)]
 mod tray_ui;
@@ -353,8 +354,23 @@ impl App {
         }
     }
 
+    /// Song in der Warteschlange anspielen
+    pub fn queue_jump(self: &Arc<Self>, index: usize) {
+        if self.together_intercept(together::Ctl::Jump(index)) {
+            return;
+        }
+        self.load(index, 0.0);
+    }
+
     /// Warteschlange umsortieren (Ziehen); der laufende Song spielt weiter
     pub fn queue_move(self: &Arc<Self>, from: usize, to: usize) {
+        if self.together_intercept(together::Ctl::Move(from, to)) {
+            return;
+        }
+        self.queue_move_now(from, to);
+    }
+
+    fn queue_move_now(self: &Arc<Self>, from: usize, to: usize) {
         {
             let mut s = self.state.lock().unwrap();
             if from >= s.queue.len() || to >= s.queue.len() || from == to {
@@ -384,6 +400,13 @@ impl App {
 
     /// „Leeren“: nur der laufende Song bleibt
     pub fn queue_clear(self: &Arc<Self>) {
+        if self.together_intercept(together::Ctl::Clear) {
+            return;
+        }
+        self.queue_clear_now();
+    }
+
+    fn queue_clear_now(self: &Arc<Self>) {
         {
             let mut s = self.state.lock().unwrap();
             let current = s.current().cloned();
@@ -408,6 +431,13 @@ impl App {
     }
 
     pub fn play_list(self: &Arc<Self>, tracks: Vec<Track>, index: usize) {
+        // Im Raum als Mitglied: der angeklickte Song kommt in die gemeinsame Warteschlange
+        if self.together_member().is_some() {
+            if let Some(track) = tracks.get(index).cloned() {
+                self.together_intercept(together::Ctl::Add { tracks: vec![track], next: false });
+            }
+            return;
+        }
         // Neue Warteschlange: gehört erst zu einem Kontext, wenn der Aufrufer ihn merkt (home.rs)
         *self.home.context.lock().unwrap() = None;
         let shuffle_on = self.state.lock().unwrap().shuffle;
@@ -550,6 +580,21 @@ impl App {
     }
 
     pub fn toggle_play(self: &Arc<Self>) {
+        if self.together_intercept(together::Ctl::Toggle) {
+            return;
+        }
+        self.toggle_play_now();
+    }
+
+    /// Wiedergabe in diesen Zustand bringen (nur wenn nötig umschalten)
+    pub fn set_playing_now(self: &Arc<Self>, on: bool) {
+        let playing = self.state.lock().unwrap().playing;
+        if playing != on {
+            self.toggle_play_now();
+        }
+    }
+
+    fn toggle_play_now(self: &Arc<Self>) {
         let (has, playing, generation) = {
             let s = self.state.lock().unwrap();
             (s.current().is_some(), s.playing, s.generation)
@@ -578,6 +623,9 @@ impl App {
     }
 
     pub fn next(self: &Arc<Self>) {
+        if self.together_intercept(together::Ctl::Next) {
+            return;
+        }
         let target = {
             let s = self.state.lock().unwrap();
             match s.index {
@@ -595,6 +643,9 @@ impl App {
     }
 
     pub fn previous(self: &Arc<Self>) {
+        if self.together_intercept(together::Ctl::Prev) {
+            return;
+        }
         let (position, index) = {
             let s = self.state.lock().unwrap();
             (s.position, s.index.unwrap_or(0))
@@ -607,6 +658,13 @@ impl App {
     }
 
     pub fn seek(self: &Arc<Self>, seconds: f64) {
+        if self.together_intercept(together::Ctl::Seek(seconds)) {
+            return;
+        }
+        self.seek_now(seconds);
+    }
+
+    fn seek_now(self: &Arc<Self>, seconds: f64) {
         let duration = {
             let mut s = self.state.lock().unwrap();
             s.position = seconds;
@@ -793,6 +851,7 @@ impl App {
                 self.started_playing();
                 self.sync_player();
                 self.send_presence();
+                self.together_started();
             }
             Event::Position { generation, seconds } => {
                 let (position, duration) = {
@@ -832,6 +891,12 @@ impl App {
                     }
                     s.repeat == Repeat::One
                 };
+                // Im Raum bestimmt der Gastgeber, was als Nächstes kommt
+                if self.together_member().is_some() {
+                    self.state.lock().unwrap().playing = false;
+                    self.sync_player();
+                    return;
+                }
                 if self.consume_end_of_track() {
                     self.state.lock().unwrap().playing = false;
                     self.sync_player();
@@ -1327,7 +1392,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let q = ui.global::<Queue>();
     let a = app.clone();
-    q.on_jump(move |i| a.load(i as usize, 0.0));
+    q.on_jump(move |i| a.queue_jump(i as usize));
     let a = app.clone();
     q.on_move(move |from, to| a.queue_move(from as usize, to as usize));
     let a = app.clone();
@@ -1727,6 +1792,34 @@ fn run_test_steps(app: Arc<App>, steps: String) {
                 }
             }
             "together" => app.open_together_menu(900.0, 560.0),
+            // Zusammen hören ohne Klicks (zusammen mit WAVELY_TEST_ROOM / WAVELY_TEST_ID_TOKEN / WAVELY_RTDB_URL)
+            "together-start" => app.together_start(),
+            "together-join" => app.together_join(arg.to_string()),
+            "together-remote" => app.together_join_as(arg.to_string(), together::Mode::Remote),
+            "together-perm" => app.together_set_perm(arg),
+            "together-mode" => app.together_set_mode(together::Mode::parse(arg)),
+            "together-leave" => app.together_leave(),
+            "together-log" => app.together_log(arg),
+            "toggle" => app.toggle_play(),
+            "next" => app.next(),
+            "seek" => {
+                if let Ok(s) = arg.parse::<f64>() {
+                    app.seek(s);
+                }
+            }
+            // play-yt=ID,ID: diese YouTube-Videos als Warteschlange abspielen; add-yt=ID: anhängen
+            "play-yt" | "add-yt" => {
+                let tracks: Vec<Track> = arg
+                    .split(',')
+                    .filter(|id| !id.trim().is_empty())
+                    .map(|id| Track { source: "youtube".into(), id: id.trim().into(), title: format!("Test {}", id.trim()), duration: 0.0, ..Default::default() })
+                    .collect();
+                if name == "play-yt" {
+                    app.play_list(tracks, 0);
+                } else if let Some(t) = tracks.into_iter().next() {
+                    app.add_to_queue(t);
+                }
+            }
             "more" => app.open_more_menu(1300.0, 900.0),
             "update-notice" => {
                 if let Some(ui) = app.ui.upgrade() {
