@@ -21,6 +21,7 @@ mod menu;
 mod mini_ui;
 mod nav;
 mod playlists;
+mod points;
 mod recap;
 mod resolve;
 mod updater;
@@ -175,6 +176,8 @@ pub struct App {
     pub story: story::StoryState,
     /// Startseite: Weiterhören, Tagesmixe, Neuerscheinungen (siehe home.rs)
     pub home: home::HomeState,
+    /// Punkte für neu entdeckte Songs (siehe points.rs)
+    pub points: points::Points,
 }
 
 /// Gerade gehörter Song: nur zusammenhängend gehörte Zeit zählt (wie stats.svelte.js)
@@ -185,6 +188,8 @@ pub struct Listening {
     pub last_pos: f64,
     /// Schon an Last.fm gemeldet
     pub scrobbled: bool,
+    /// Schon auf Punkte geprüft (points.rs)
+    pub pointed: bool,
 }
 
 /// Mindestens so lange gehört, damit ein Song in die Statistik kommt
@@ -1013,6 +1018,7 @@ impl App {
 
     fn stats_progress(self: &Arc<Self>, position: f64) {
         let duration = self.state.lock().unwrap().duration;
+        let mut pointed = None;
         let scrobble = {
             let mut listening = self.listening.lock().unwrap();
             let Some(l) = listening.as_mut() else { return };
@@ -1023,6 +1029,17 @@ impl App {
             l.last_pos = position;
             // Last.fm-Regel: länger als 30 s, gehört bis zur Hälfte oder 4 Minuten
             let length = if duration > 0.0 { duration } else { l.track.duration };
+            // Punkte: lange genug am Stück gehört (Schwelle siehe points::threshold)
+            if !l.pointed {
+                match points::threshold(length) {
+                    Some(min) if l.listened >= min => {
+                        l.pointed = true;
+                        pointed = Some(l.track.clone());
+                    }
+                    None => l.pointed = true,
+                    _ => {}
+                }
+            }
             if !l.scrobbled && length >= 30.0 && l.listened >= (length / 2.0).min(240.0) {
                 l.scrobbled = true;
                 Some((l.track.clone(), l.started_at))
@@ -1030,6 +1047,9 @@ impl App {
                 None
             }
         };
+        if let Some(track) = pointed {
+            self.points_heard(track);
+        }
         if let Some((track, started_at)) = scrobble {
             self.lastfm_scrobble(&track, started_at);
         }
@@ -1090,7 +1110,7 @@ impl App {
             });
         }
         let now = store::now_ms();
-        *self.listening.lock().unwrap() = Some(Listening { track: track.clone(), started_at: now, listened: 0.0, last_pos: 0.0, scrobbled: false });
+        *self.listening.lock().unwrap() = Some(Listening { track: track.clone(), started_at: now, listened: 0.0, last_pos: 0.0, scrobbled: false, pointed: false });
         self.lastfm_now_playing(&track);
         let history = {
             let mut h = self.history.lock().unwrap();
@@ -1145,6 +1165,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    let points = points::Points::load(&store);
     let home = home::HomeState::load(&store);
     let app = Arc::new(App {
         ui: ui.as_weak(),
@@ -1218,6 +1239,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         listening: Mutex::new(None),
         last_resume_save: Mutex::new(std::time::Instant::now()),
         story: Default::default(),
+        points,
         home,
     });
     *app_slot.lock().unwrap() = Some(app.clone());
@@ -1677,6 +1699,7 @@ fn run_test_steps(app: Arc<App>, steps: String) {
             }
             "admin-demo" => crate::admin_errors::demo(&app),
             "friends-demo" => friends::demo(&app),
+            "points-demo" => points::demo(&app),
             "ytdebug" => {
                 let a = app.clone();
                 app.rt.spawn(async move {

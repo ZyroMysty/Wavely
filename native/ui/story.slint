@@ -25,7 +25,7 @@ export struct StorySource {
 export global Story {
     in property <bool> open;
     // Folien in Reihenfolge: "intro", "time", "song", "top-songs", "artist", "top-artists",
-    // "new", "type", "moment", "sources", "end"
+    // "new", "points", "type", "moment", "sources", "end"
     in property <[string]> slides;
     in property <int> index;
     // Dauer der laufenden Folie (0: bleibt stehen)
@@ -54,6 +54,10 @@ export global Story {
     in property <string> artist-extra;
     in property <[StoryItem]> top-artists;
     in property <int> new-count;
+    // Punkte (points.rs): neu entdeckte Songs, „+340 Punkte“, Hinweis
+    in property <int> points-songs;
+    in property <string> points-text;
+    in property <string> points-extra;
     in property <[StoryItem]> new-artists;
 
     in property <string> type-title;
@@ -336,6 +340,37 @@ component ArtistSlide inherits Slide {
         BigText { text: Story.artist.title; font-size: 52px; opacity: root.t; }
         BigText { text: Story.artist.value; font-size: 36px; opacity: max(0, root.t * 2 - 1); }
         SubText { text: Story.artist-extra; font-size: 18px; opacity: max(0, root.t * 2 - 1); }
+    }
+}
+
+component PointsSlide inherits Slide {
+    intro: 1600ms;
+    VerticalLayout {
+        alignment: center;
+        spacing: 14px;
+        Kicker { text: "DU HAST"; }
+        BigText { text: StoryFmt.fmt(Math.round(Story.points-songs * root.t)); font-size: 120px; }
+        Kicker { text: Story.points-songs == 1 ? "NEUEN SONG ENTDECKT" : "NEUE SONGS ENTDECKT"; }
+        Rectangle { height: 18px; }
+        Rectangle {
+            height: 52px;
+            opacity: max(0, root.t * 2 - 1);
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                width: chip.preferred-width + 36px;
+                border-radius: 26px;
+                background: #ffffff26;
+                chip := Text {
+                    text: Story.points-text;
+                    color: #fff;
+                    font-size: 22px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        SubText { text: "Für jeden Song, den du zum ersten Mal hörst"; font-size: 18px; opacity: max(0, root.t * 3 - 2); }
+        if Story.points-extra != "": SubText { text: Story.points-extra; font-size: 15px; opacity: max(0, root.t * 3 - 2); }
     }
 }
 
@@ -631,6 +666,7 @@ export component StoryView inherits Rectangle {
     if kind == "artist": ArtistSlide { }
     if kind == "top-artists": ListSlide { kicker: "DEINE TOP-KÜNSTLER"; heading: "Die hast du am meisten gehört"; items: Story.top-artists; round: true; }
     if kind == "new": NewSlide { }
+    if kind == "points": PointsSlide { }
     if kind == "type": TypeSlide { }
     if kind == "moment": MomentSlide { }
     if kind == "sources": SourcesSlide { }

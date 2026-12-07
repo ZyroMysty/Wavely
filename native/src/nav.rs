@@ -446,6 +446,7 @@ impl App {
             || self.service_action(action)
             || self.recap_action(action)
             || self.home_action(action)
+            || self.points_action(action)
         {
             return;
         }

@@ -1,4 +1,4 @@
-// Tests für firebase/firestore.rules (Freunde, Aktivität, Nachrichten, Blockieren) im lokalen
+// Tests für firebase/firestore.rules (Freunde, Aktivität, Nachrichten, Blockieren, Punkte) im lokalen
 // Firebase-Emulator – berührt das echte Projekt nicht (Fantasie-Projekt „demo-wavely“).
 //
 // Einmalig in einem leeren Ordner:  npm i firebase-tools @firebase/rules-unit-testing firebase
@@ -94,11 +94,32 @@ await t('block: Blockierte kann nicht anfragen', assertFails(setDoc(doc(C, 'inbo
 await t('block: Blockierte sieht Liste nicht', assertFails(getDoc(doc(C, 'users/bob/blocks/carol'))));
 await t('block: andere dürfen weiter anfragen', assertSucceeds(setDoc(doc(C, 'inbox/req_carol_alice'), req('carol', 'alice'))));
 
+// Punkte (Rangliste)
+const score = { name: 'Alice', week: 140, weekKey: 20794, month: 300, monthKey: 202612, total: 2210, at: 1 };
+await t('punkte: eigenen Stand schreiben', assertSucceeds(setDoc(doc(A, 'scores/alice'), score)));
+await t('punkte: fremden Stand schreiben verboten', assertFails(setDoc(doc(B, 'scores/alice'), score)));
+await t('punkte: unbekanntes Feld verboten', assertFails(setDoc(doc(A, 'scores/alice'), { ...score, bonus: 1 })));
+await t('punkte: negative Punkte verboten', assertFails(setDoc(doc(A, 'scores/alice'), { ...score, week: -5 })));
+await t('punkte: unmögliche Woche verboten', assertFails(setDoc(doc(A, 'scores/alice'), { ...score, week: 7001, month: 7001, total: 9000 })));
+await t('punkte: Woche größer als gesamt verboten', assertFails(setDoc(doc(A, 'scores/alice'), { ...score, total: 100 })));
+await t('punkte: Kommazahl verboten', assertFails(setDoc(doc(A, 'scores/alice'), { ...score, week: 1.5 })));
+await t('punkte: Freund liest', assertSucceeds(getDoc(doc(B, 'scores/alice'))));
+await t('punkte: ich lese', assertSucceeds(getDoc(doc(A, 'scores/alice'))));
+await t('punkte: Fremde lesen nicht', assertFails(getDoc(doc(C, 'scores/alice'))));
+await t('punkte: ohne Anmeldung nicht', assertFails(getDoc(doc(anon, 'scores/alice'))));
+await t('punkte: auflisten verboten (Fremde)', assertFails(getDocs(collection(C, 'scores'))));
+await t('punkte: Freund liest fehlendes Dokument', assertSucceeds(getDoc(doc(A, 'scores/bob'))));
+await t('punkte: eigene Buchungen', assertSucceeds(setDoc(doc(A, 'users/alice/points/ns_x'), { id: 'ns_x', reason: 'new_song', amount: 10, at: 1 })));
+await t('punkte: fremde Buchungen nicht lesbar', assertFails(getDoc(doc(B, 'users/alice/points/ns_x'))));
+await t('punkte: Freund löscht meinen Stand nicht', assertFails(deleteDoc(doc(B, 'scores/alice'))));
+
 // Freundschaft beenden
 await t('freundschaft: Dritte beenden nicht', assertFails(deleteDoc(doc(C, 'friendships/alice_bob'))));
 await t('freundschaft: bob beendet', assertSucceeds(deleteDoc(doc(B, 'friendships/alice_bob'))));
 await t('aktivität: nach Ende nicht mehr lesbar', assertFails(getDoc(doc(B, 'activity/alice'))));
 await t('song: nach Ende nicht mehr', assertFails(setDoc(doc(A, 'inbox/m7'), song)));
+await t('punkte: nach Ende nicht mehr lesbar', assertFails(getDoc(doc(B, 'scores/alice'))));
+await t('punkte: eigenen Stand löschen', assertSucceeds(deleteDoc(doc(A, 'scores/alice'))));
 
 // Bisherige Regeln unverändert
 await t('alt: eigener Verlauf', assertSucceeds(setDoc(doc(A, 'users/alice/plays/x'), { t: 1 })));

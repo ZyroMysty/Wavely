@@ -68,8 +68,9 @@ pub struct StoryState {
     music_active: AtomicBool,
 }
 
-/// Folien in Reihenfolge; weggelassen wird, wofür es keine Daten gibt
-fn slides_for(stats: &Stats) -> Vec<&'static str> {
+/// Folien in Reihenfolge; weggelassen wird, wofür es keine Daten gibt.
+/// `discovered`: im Zeitraum zum ersten Mal gehörte Songs (Punkte, points.rs)
+fn slides_for(stats: &Stats, discovered: usize) -> Vec<&'static str> {
     let mut slides = vec!["intro", "time", "song"];
     if stats.top_songs.len() >= 2 {
         slides.push("top-songs");
@@ -82,6 +83,9 @@ fn slides_for(stats: &Stats) -> Vec<&'static str> {
     }
     if stats.new_artists.as_ref().is_some_and(|a| !a.is_empty()) {
         slides.push("new");
+    }
+    if discovered > 0 {
+        slides.push("points");
     }
     slides.push("type");
     if stats.moment.is_some() {
@@ -96,6 +100,18 @@ fn slides_for(stats: &Stats) -> Vec<&'static str> {
 
 fn fmt(n: u64) -> String {
     crate::recap::fmt(n)
+}
+
+/// Texte der Punkte-Folie: („+340 Punkte“, Hinweis, falls das Punktesammeln erst im Zeitraum begann)
+fn points_text(points: i64, started_at: u64, since: u64, offset: i64) -> (String, String) {
+    let value = format!("+{} Punkte", fmt(points.max(0) as u64));
+    let extra = if started_at > since {
+        let (y, m, d) = crate::host::civil_from_days((started_at as i64 + offset).div_euclid(86_400_000));
+        format!("Seit {d}.{m}.{y} – da hat das Punktesammeln angefangen")
+    } else {
+        String::new()
+    };
+    (value, extra)
 }
 
 fn plural(n: u64, one: &str, many: &str) -> String {
@@ -297,7 +313,11 @@ impl App {
             return;
         };
         let texts = texts(&data, range, now, offset);
-        let slides = slides_for(&data);
+        let span = stats::period(range, now, offset);
+        let (discovered, points) =
+            if self.settings.lock().unwrap().module_on("points") { self.points.discovered(span.since, span.until) } else { (0, 0) };
+        let points_text = points_text(points, self.points.started_at(), span.since, offset);
+        let slides = slides_for(&data, discovered);
         let music: Vec<Track> = data.top_songs.iter().take(5).map(|s| s.play.track()).collect();
         let generation = self.story.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let fill = Fill::new(&data, &slides);
@@ -317,6 +337,9 @@ impl App {
         self.ui(move |ui| {
             app.story_fill(ui, &data, &texts, &slides, fill, generation);
             let s = ui.global::<Story>();
+            s.set_points_songs(discovered.min(i32::MAX as usize) as i32);
+            s.set_points_text(points_text.0.into());
+            s.set_points_extra(points_text.1.into());
             s.set_music_on(with_music);
             s.set_music_muted(false);
             s.set_capturing(false);
@@ -806,14 +829,22 @@ mod tests {
     #[test]
     fn slides_skip_what_is_missing() {
         let one = compute(&[play(NOW - DAY, 120, "a", "A", "youtube")], period(Range::Month, NOW, 0), 0).unwrap();
-        assert_eq!(slides_for(&one), ["intro", "time", "song", "artist", "type", "end"]);
+        assert_eq!(slides_for(&one, 0), ["intro", "time", "song", "artist", "type", "end"]);
+        assert_eq!(slides_for(&one, 3), ["intro", "time", "song", "artist", "points", "type", "end"]);
         let plays = vec![
             play(NOW - 200 * DAY, 120, "a", "A", "youtube"),
             play(NOW - DAY, 120, "a", "A", "youtube"),
             play(NOW - DAY + 1, 120, "b", "B", "local"),
         ];
         let many = compute(&plays, period(Range::Month, NOW, 0), 0).unwrap();
-        assert_eq!(slides_for(&many), ["intro", "time", "song", "top-songs", "artist", "top-artists", "new", "type", "moment", "sources", "end"]);
+        assert_eq!(slides_for(&many, 0), ["intro", "time", "song", "top-songs", "artist", "top-artists", "new", "type", "moment", "sources", "end"]);
+    }
+
+    #[test]
+    fn points_slide_texts() {
+        assert_eq!(points_text(3400, 0, NOW - 30 * DAY, 0), ("+3.400 Punkte".to_string(), String::new()));
+        let started = NOW - 3 * DAY;
+        assert_eq!(points_text(20, started, NOW - 30 * DAY, 0).1, "Seit 1.12.2026 – da hat das Punktesammeln angefangen");
     }
 
     #[test]

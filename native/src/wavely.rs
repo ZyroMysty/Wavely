@@ -107,6 +107,8 @@ pub fn home_page(app: &Arc<App>) -> PageData {
 
     // Stimmungs-Knöpfe und „Weiterhören“ (Playlists, Alben, Radios und Songs mit Stelle)
     crate::home::top_sections(app, &mut p);
+    // Punkte für neu entdeckte Songs (Woche, Monat, insgesamt)
+    crate::points::home_section(app, &mut p);
     if history.is_empty() {
         p.message("Hier erscheinen bald deine zuletzt gehörten Songs, deine Lieblingssongs und Mixes, die zu dir passen.");
     }
