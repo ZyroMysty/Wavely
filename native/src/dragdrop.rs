@@ -84,6 +84,23 @@ impl App {
         if tracks.is_empty() {
             return;
         }
+        if self.together_member().is_some() {
+            let next = self.state.lock().unwrap().index.is_some_and(|i| gap == i + 1);
+            self.together_intercept(crate::together::Ctl::Add { tracks, next });
+            return;
+        }
+        self.queue_insert_now(tracks, gap);
+    }
+
+    pub(crate) fn queue_insert_now(self: &Arc<Self>, tracks: Vec<Track>, gap: usize) {
+        self.queue_insert_with(tracks, gap, true);
+    }
+
+    /// `notify`: Meldung „… hinzugefügt“ zeigen
+    pub(crate) fn queue_insert_with(self: &Arc<Self>, tracks: Vec<Track>, gap: usize, notify: bool) {
+        if tracks.is_empty() {
+            return;
+        }
         let n = tracks.len();
         let first = tracks[0].title.clone();
         let empty = {
@@ -111,7 +128,8 @@ impl App {
         }
         self.sync_queue();
         self.sync_player();
-        if n == 1 {
+        if !notify {
+        } else if n == 1 {
             self.toast(&format!("„{first}“ zur Warteschlange hinzugefügt"), false);
         } else {
             self.toast(&format!("{n} Songs zur Warteschlange hinzugefügt"), false);
