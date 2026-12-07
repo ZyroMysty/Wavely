@@ -79,6 +79,9 @@ pub struct Settings {
     pub friends_share: bool,
     /// Für Freunde offline wirken (keine Aktivität, kein „Online“)
     pub friends_invisible: bool,
+    /// Sortierung je Liste („wavely:<id>“, „local“, „youtube:<id>“ …) → „title-asc“ usw.;
+    /// fehlt = Standard bzw. eigene Reihenfolge (siehe sort.rs)
+    pub list_sort: std::collections::BTreeMap<String, String>,
 }
 
 impl Settings {
@@ -107,6 +110,7 @@ impl Default for Settings {
             home_moods: crate::home::MOODS.iter().map(|m| m.0.to_string()).collect(),
             friends_share: true,
             friends_invisible: false,
+            list_sort: Default::default(),
             volume: 0.6,
             autoplay: true,
             discord_enabled: true,

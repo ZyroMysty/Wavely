@@ -324,7 +324,9 @@ impl App {
         });
     }
 
-    fn set_page(self: &Arc<Self>, data: pages::PageData, can_go_back: bool, loading: bool) {
+    fn set_page(self: &Arc<Self>, mut data: pages::PageData, can_go_back: bool, loading: bool) {
+        // Gewählte Sortierung (sort.rs); Ziehen zum Umordnen nur bei eigener Reihenfolge
+        let custom_order = self.apply_sort(&self.displayed_page(), &mut data);
         *self.page.lock().unwrap() = data.clone();
         let key = self.page_key();
         let app = self.clone();
@@ -336,6 +338,7 @@ impl App {
                 page.set_transition(page.get_transition().wrapping_add(1));
             }
             page.set_can_go_back(can_go_back);
+            page.set_custom_order(custom_order);
             page.set_loading(loading);
             // Andere Seite: oben anfangen bzw. gemerkte Position wiederherstellen. Dieselbe Seite
             // neu aufgebaut (z. B. Einstellung geändert, fertig geladen): Position behalten.
@@ -383,6 +386,13 @@ impl App {
         let key = self.page_key();
         self.page_cache.lock().unwrap().remove(&key);
         self.render();
+    }
+
+    /// Angezeigte Seite (auch die Startseite einer Ansicht, die nicht im Verlauf steht)
+    pub fn displayed_page(&self) -> PageKind {
+        let view = self.current_view();
+        let stacks = self.stacks.lock().unwrap();
+        stacks.get(&view).and_then(|s| s.last().cloned()).unwrap_or_else(|| root_of(&view))
     }
 
     /// Kennung der angezeigten Seite für die Scrollposition
@@ -452,6 +462,7 @@ impl App {
         let tracks = self.page.lock().unwrap().tracks.clone();
         match action {
             "page-retry" => self.refresh_page(),
+            "sort-menu" => self.open_sort_menu(),
             "play" | "shuffle" if !tracks.is_empty() => {
                 let shuffle = action == "shuffle";
                 if self.state.lock().unwrap().shuffle != shuffle {
