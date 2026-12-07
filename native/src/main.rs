@@ -1764,7 +1764,7 @@ fn run_test_steps(app: Arc<App>, steps: String) {
             "state" => {
                 let s = app.state.lock().unwrap();
                 let title = s.current().map(|t| t.title.clone()).unwrap_or_default();
-                eprintln!("[test] Song „{title}“ ({} in der Warteschlange), spielt={}, lädt={}, bei {:.0} s", s.queue.len(), s.playing, s.loading, s.position);
+                eprintln!("[test] Song „{title}“ ({} in der Warteschlange), spielt={}, lädt={}, bei {:.0} s, Fehler: {:?}", s.queue.len(), s.playing, s.loading, s.position, s.error);
             }
             // Taste drücken (z. B. key=right, key=esc)
             "key" => {

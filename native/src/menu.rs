@@ -783,6 +783,8 @@ impl App {
     fn yt_expired(self: &Arc<Self>) {
         self.yt_logged_in.store(false, Ordering::Relaxed);
         self.yt_checking.store(false, Ordering::Relaxed);
+        // Abgelaufene Cookies nicht mehr an yt-dlp geben: Ab-18-Songs zeigen dann „bitte anmelden“
+        self.ytm.ytdlp.forget_login();
         self.ui(|ui| ui.global::<crate::YouTube>().set_status("loggedOut".into()));
         let a = self.clone();
         self.toast_action("Die Anmeldung bei YouTube Music ist abgelaufen.", "Neu anmelden", move || a.youtube_login());

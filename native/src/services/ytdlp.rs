@@ -16,11 +16,20 @@ const UPDATE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Deno (JavaScript-Umgebung): yt-dlp braucht sie für Ab-18-Songs, die nur mit Anmeldung kommen –
 /// YouTube verlangt dann ein JavaScript-Rätsel. Wird erst beim ersten solchen Song geladen.
-/// YouTube-Client für Stream-Adressen: Wavely lädt die Datei selbst, und die Adressen des
-/// TV-Clients (seit yt-dlp 2026.11 bevorzugt) gehen nur innerhalb von yt-dlp – sonst 403.
-/// „visionos“ liefert direkt ladbare Adressen; „default“ bleibt als Rückfall (z. B. mit Anmeldung).
-const STREAM_CLIENTS: &str = "youtube:player_client=visionos,default";
 const DENO_ZIP: &str = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip";
+/// YouTube-Clients für Stream-Adressen: Wavely lädt die Datei selbst, und die Adressen des
+/// TV-Clients (seit yt-dlp 2026.11 bevorzugt) gehen nur innerhalb von yt-dlp – sonst 403.
+/// „visionos“ und „android_vr“ liefern direkt ladbare Adressen. Nur diese beiden fragen: Steht
+/// „default“ mit in der Liste, nimmt die Formatwahl („webm“ bevorzugt) die webm-Datei des
+/// TV-Clients, sobald visionos für einen Song nur m4a hat – und die gibt 403 (Ticket #129).
+const STREAM_CLIENTS: &str = "youtube:player_client=visionos,android_vr";
+/// Rückfall, wenn die beiden nichts liefern, und mit Anmeldung (beide können keine Cookies)
+const STREAM_CLIENTS_DEFAULT: &str = "youtube:player_client=default";
+/// Ab-18-Song ohne Anmeldung: nur ein Hinweis, kein Fehler (wird nicht gemeldet)
+const LOGIN_NEEDED: &str = "Ab 18 – dafür bei YouTube Music anmelden (Einstellungen → YouTube Music)";
+/// YouTube nimmt die übergebene Anmeldung nicht an (abgelaufen oder inzwischen erneuert): yt-dlp
+/// fragt dann ohne Anmeldung und meldet wieder „Sign in to confirm your age“ (Ticket #128)
+const LOGIN_REJECTED: &str = "Anmeldung abgelaufen – YouTube hat die Anmeldung für den Ab-18-Song nicht angenommen";
 
 /// Gewünschte Audioqualität (Einstellungen → Wiedergabe / Offline)
 #[derive(Clone, Copy, PartialEq, Default, serde::Deserialize)]
@@ -192,7 +201,10 @@ impl YtDlp {
             }
         }
         match self.try_download(url, name, dir, false, &[]).await {
-            Err(e) if youtube && age_restricted(&e) => self.try_download(url, name, dir, false, &self.age_args().await?).await,
+            Err(e) if youtube && age_restricted(&e) => {
+                let args = self.age_args().await?;
+                login_accepted(self.try_download(url, name, dir, false, &args).await)
+            }
             result => result,
         }
     }
@@ -237,22 +249,34 @@ impl YtDlp {
     /// angemeldete Abfrage oder liefert nur Segment-Streams), geht es ohne Anmeldung weiter.
     pub async fn audio(&self, video_id: &str) -> Result<AudioInfo, String> {
         if self.wants_premium(false, true) {
-            match self.try_audio(video_id, true, &[]).await {
+            match self.try_audio(video_id, true, &[], STREAM_CLIENTS_DEFAULT).await {
                 Ok(info) => return Ok(info),
                 Err(_) => self.mark_premium_failed(),
             }
         }
-        match self.try_audio(video_id, false, &[]).await {
-            Err(e) if age_restricted(&e) => self.try_audio(video_id, false, &self.age_args().await?).await,
+        match self.try_audio(video_id, false, &[], STREAM_CLIENTS).await {
+            Err(e) if age_restricted(&e) => {
+                let args = self.age_args().await?;
+                login_accepted(self.try_audio(video_id, false, &args, STREAM_CLIENTS_DEFAULT).await)
+            }
+            // Gesperrt oder gelöscht: Andere Clients ändern daran nichts
+            Err(e) if unavailable(&e) => Err(e),
+            // Die beiden Clients liefern nichts Brauchbares: yt-dlp selbst wählen lassen
+            Err(e) => self.try_audio(video_id, false, &[], STREAM_CLIENTS_DEFAULT).await.map_err(|_| e),
             result => result,
         }
+    }
+
+    /// Anmeldung bei YouTube gilt nicht mehr (abgelaufen): Cookie-Datei nicht mehr an yt-dlp geben
+    pub fn forget_login(&self) {
+        self.quality.lock().unwrap().cookies = None;
     }
 
     /// Zusätzliche Argumente für Ab-18-Songs: Anmeldung + JavaScript-Umgebung
     async fn age_args(&self) -> Result<Vec<String>, String> {
         let cookies = self.quality.lock().unwrap().cookies.clone();
         let Some(cookies) = cookies.filter(|c| c.exists()) else {
-            return Err("Ab 18 – dafür bei YouTube Music anmelden (Einstellungen → YouTube Music)".into());
+            return Err(LOGIN_NEEDED.into());
         };
         let deno = self.ensure_deno().await.map_err(|e| format!("Ab 18 – Hilfsprogramm konnte nicht geladen werden: {e}"))?;
         Ok(vec![
@@ -278,12 +302,12 @@ impl YtDlp {
         result.map(|_| path)
     }
 
-    async fn try_audio(&self, video_id: &str, premium: bool, extra: &[String]) -> Result<AudioInfo, String> {
+    async fn try_audio(&self, video_id: &str, premium: bool, extra: &[String], clients: &str) -> Result<AudioInfo, String> {
         let output = self
             .command()
             .args(self.quality_args(false, true, premium))
             .args(extra)
-            .args(["--extractor-args", STREAM_CLIENTS])
+            .args(["--extractor-args", clients])
             .args([
                 "-J",
                 "--no-playlist",
@@ -323,6 +347,23 @@ impl YtDlp {
 fn age_restricted(message: &str) -> bool {
     let m = message.to_lowercase();
     m.contains("confirm your age") || m.contains("age-restricted") || m.contains("inappropriate for some users")
+}
+
+/// Ergebnis des Versuchs mit Anmeldung: Will YouTube trotzdem eine Altersbestätigung, hat es die
+/// Anmeldung nicht angenommen – dann verständlich melden statt des yt-dlp-Textes
+fn login_accepted<T>(result: Result<T, String>) -> Result<T, String> {
+    match result {
+        Err(e) if age_restricted(&e) => Err(LOGIN_REJECTED.into()),
+        result => result,
+    }
+}
+
+/// Song gibt es nicht (mehr) oder er ist gesperrt
+fn unavailable(message: &str) -> bool {
+    let m = message.to_lowercase();
+    ["video unavailable", "private video", "has been removed", "not available in your country", "blocked it in", "not made this video available"]
+        .iter()
+        .any(|w| m.contains(w))
 }
 
 async fn download_deno(dir: &std::path::Path, target: &std::path::Path) -> Result<(), String> {
@@ -373,6 +414,43 @@ mod tests {
     fn detects_age_restriction() {
         assert!(age_restricted("yt-dlp: ERROR: [youtube] 0NSFaermimM: Sign in to confirm your age. This video may be inappropriate for some users."));
         assert!(!age_restricted("yt-dlp: ERROR: [youtube] x: Video unavailable"));
+    }
+
+    /// Meldungen für die Oberfläche: verständlich, kein yt-dlp-Text, richtige Ursache
+    #[test]
+    fn age_messages() {
+        use crate::problem::{classify, readable, Cause};
+        assert_eq!(classify(LOGIN_NEEDED), Cause::AgeRestricted);
+        assert_eq!(classify(LOGIN_REJECTED), Cause::LoginExpired);
+        assert!(readable(LOGIN_NEEDED) && readable(LOGIN_REJECTED));
+        let raw: Result<(), String> = Err("yt-dlp: ERROR: [youtube] qEMYTkqWrcQ: Sign in to confirm your age. This video may be inappropriate for some users.".into());
+        assert_eq!(login_accepted(raw), Err(LOGIN_REJECTED.to_string()));
+        assert!(unavailable("yt-dlp: ERROR: [youtube] x: Video unavailable. This content isn't available."));
+        assert!(!unavailable("yt-dlp: ERROR: [youtube] x: Requested format is not available"));
+    }
+
+    /// Song, bei dem visionos nur m4a hat (Ticket #129): Adresse muss ladbar sein (Netz nötig)
+    /// cargo test -- --ignored stream_without_webm
+    #[test]
+    #[ignore]
+    fn stream_without_webm() {
+        let dir = std::env::temp_dir().join("wavely-test-stream");
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("yt-dlp.exe");
+        let data = PathBuf::from(std::env::var("APPDATA").unwrap()).join("com.wavely.native");
+        std::fs::copy(data.join("bin/yt-dlp.exe"), &exe).unwrap();
+        let ytdlp = YtDlp { path: exe, quality: Default::default(), premium_failed: Default::default(), deno_lock: Default::default() };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for id in ["PMlbB-3uKNM", "dQw4w9WgXcQ"] {
+            let info = rt.block_on(ytdlp.audio(id)).unwrap();
+            let status = rt
+                .block_on(reqwest::Client::new().get(&info.url).header("Range", "bytes=0-1023").send())
+                .unwrap()
+                .status();
+            println!("{id}: {} {} Bytes, erster Abschnitt: {status}", info.mime, info.size);
+            assert!(status.is_success());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Ab-18-Song mit Anmeldung (Netz + Anmeldung in Wavely nötig):
