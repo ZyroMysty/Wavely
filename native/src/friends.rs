@@ -111,6 +111,8 @@ pub struct Friends {
     polling: AtomicBool,
     last_fetch: AtomicU64,
     tick: AtomicU64,
+    /// Spamschutz: was ich in dieser Sitzung geschickt habe
+    limiter: Mutex<crate::spam::Limiter>,
 }
 
 impl Friends {
@@ -670,6 +672,15 @@ impl App {
             }
             messages.push(m);
         }
+        // Spamschutz: zu viele Songs/Einladungen kurz hintereinander vom selben Absender still löschen
+        let keys: Vec<(String, String, String, u64)> = messages.iter().map(|m| (m.id.clone(), m.from.clone(), m.kind.clone(), m.at)).collect();
+        let spam = crate::spam::filter_incoming(&keys);
+        if !spam.is_empty() {
+            messages.retain(|m| !spam.contains(&m.id));
+            for id in &spam {
+                let _ = self.account.delete_doc(&format!("inbox/{id}")).await;
+            }
+        }
         messages.sort_by(|a, b| b.at.cmp(&a.at));
         let fresh: Vec<Message> = {
             let mut known = self.friends.known.lock().unwrap();
@@ -1021,6 +1032,7 @@ impl App {
         self.rt.spawn(async move {
             match task(app.clone(), session.uid).await {
                 Ok(text) => app.toast(&text, false),
+                Err(e) if e.starts_with("Nicht so schnell") => app.toast(&e, true),
                 Err(e) => app.toast(&format!("Das hat nicht geklappt: {e}"), true),
             }
             app.friends_badge();
@@ -1115,6 +1127,7 @@ impl App {
 
     /// Nachricht an einen Freund schreiben
     async fn friend_send(self: &Arc<Self>, me: &str, to: &str, kind: &str, extra: Value) -> Result<(), String> {
+        self.friend_send_allowed(to, kind)?;
         let my_name = self.account.logged_in().map(|s| s.name).unwrap_or_default();
         let mut data = json!({ "kind": kind, "from": me, "fromName": my_name, "to": to, "at": now_ms() });
         if let (Some(obj), Some(more)) = (data.as_object_mut(), extra.as_object()) {
@@ -1123,7 +1136,22 @@ impl App {
         let id = crate::playlists::new_id();
         self.account
             .commit(vec![json!({ "update": { "name": doc_name(&format!("inbox/{id}")), "fields": to_fields(&data) }, "currentDocument": { "exists": false } })])
-            .await
+            .await?;
+        self.friends.limiter.lock().unwrap().record(to, kind, now_ms());
+        Ok(())
+    }
+
+    /// Spamschutz vor dem Senden: Fehlertext, wenn an `to` gerade zu viel ging
+    fn friend_send_allowed(&self, to: &str, kind: &str) -> Result<(), String> {
+        let check = self.friends.limiter.lock().unwrap().check(to, kind, now_ms());
+        check.map_err(|wait| {
+            let what = if kind == "invite" { "die nächste Einladung" } else { "wieder etwas" };
+            format!(
+                "Nicht so schnell – an {} kannst du {what} in {} schicken.",
+                self.friends.name_of(to),
+                crate::spam::wait_text(wait)
+            )
+        })
     }
 
     pub fn friend_send_track(self: &Arc<Self>, uid: &str, track: Track) {
@@ -1156,6 +1184,11 @@ impl App {
     fn friend_invite(self: &Arc<Self>, uid: String) {
         if self.room.lock().unwrap().as_ref().is_some_and(|r| r.role != "host") {
             self.toast("Du hörst gerade bei jemand anderem mit. Verlass den Raum zuerst.", true);
+            return;
+        }
+        // Spamschutz vor dem Öffnen des Raums prüfen
+        if let Err(e) = self.friend_send_allowed(&uid, "invite") {
+            self.toast(&e, true);
             return;
         }
         if self.room.lock().unwrap().is_none() {

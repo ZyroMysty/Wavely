@@ -35,6 +35,7 @@ mod settings;
 mod shuffle;
 mod sort;
 mod soundcloud_view;
+mod spam;
 #[cfg(windows)]
 mod spotify_engine;
 mod spotify_view;
