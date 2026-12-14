@@ -4,6 +4,12 @@ Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen w
 
 ## Unveröffentlicht
 
+## 1.2.0-test.3 – 2026-12-14
+- Knopf „Zu Playlist hinzufügen“ direkt in der Player-Leiste und im Mini-Player
+- Gemeinsame Playlists: Freunde einladen und zusammen bearbeiten; du legst fest, wer was darf
+- Wochen-Challenges mit Bonuspunkten
+- Automatische Playlists: Top 50 diesen Monat, Entdeckt diese Woche und Lange nicht gehört
+
 ## 1.2.0-test.2 – 2026-12-14
 - Zusammen hören läuft jetzt live: Play, Pause und Spulen passieren bei allen gleichzeitig
 - Party als Fernbedienung: selbst mithören oder nur steuern; der Gastgeber legt fest, was Mitglieder dürfen; im Raum-Menü sieht man, wer dabei ist
