@@ -79,6 +79,8 @@ pub struct Message {
     pub track: Option<Track>,
     pub playlist: Option<(String, Vec<Track>)>,
     pub room: Option<String>,
+    /// Einladung zu einer gemeinsamen Playlist: (ID, Name)
+    pub shared: Option<(String, String)>,
 }
 
 /// Zuletzt geschriebene eigene Aktivität
@@ -216,6 +218,7 @@ pub fn parse_message(id: &str, v: &Value) -> Message {
         track: parse_track(&v["track"]),
         playlist,
         room: v["room"].as_str().filter(|r| !r.is_empty()).map(str::to_string),
+        shared: v["shared"]["id"].as_str().filter(|id| !id.is_empty()).map(|id| (id.to_string(), text(&v["shared"], "name"))),
     }
 }
 
@@ -295,12 +298,12 @@ pub async fn delete_cloud_data(account: &Account, uid: &str) {
 
 // --- Seite -------------------------------------------------------------------------
 
-fn action_card(id: String, title: &str) -> CardData {
+pub(crate) fn action_card(id: String, title: &str) -> CardData {
     CardData { title: title.into(), subtitle: String::new(), art: None, round: false, target: Target::Action(id) }
 }
 
 /// Zeile mit Menü: Titel, Beschreibung, Knopf-Text, Einträge (Kennung, Text)
-fn menu_row(p: &mut PageData, title: &str, subtitle: &str, button: &str, entries: Vec<(String, String)>) {
+pub(crate) fn menu_row(p: &mut PageData, title: &str, subtitle: &str, button: &str, entries: Vec<(String, String)>) {
     p.rows.push(RowData {
         kind: "select",
         label: button.into(),
@@ -311,7 +314,7 @@ fn menu_row(p: &mut PageData, title: &str, subtitle: &str, button: &str, entries
     });
 }
 
-fn button_row(p: &mut PageData, id: &str, title: &str, subtitle: &str, button: &str) {
+pub(crate) fn button_row(p: &mut PageData, id: &str, title: &str, subtitle: &str, button: &str) {
     p.rows.push(RowData {
         kind: "setting",
         label: "button".into(),
@@ -427,6 +430,19 @@ pub fn page(app: &Arc<App>) -> PageData {
                             (format!("friend:msg-play:{}", m.id), "Abspielen".into()),
                             (format!("friend:msg-save:{}", m.id), "Als Wavely-Playlist speichern".into()),
                             delete,
+                        ],
+                    );
+                }
+                "shared" => {
+                    let Some((_, name)) = &m.shared else { continue };
+                    menu_row(
+                        &mut p,
+                        &format!("{} lädt dich zur gemeinsamen Playlist „{name}“ ein", m.from_name),
+                        &format!("Ihr bearbeitet sie zusammen · {when}"),
+                        "Antworten",
+                        vec![
+                            (format!("shared:accept:{}", m.id), "Annehmen".into()),
+                            (format!("shared:decline:{}", m.id), "Ablehnen".into()),
                         ],
                     );
                 }
@@ -699,6 +715,7 @@ impl App {
                 "song" => format!("{} hat dir einen Song geschickt – unter „Freunde“", m.from_name),
                 "playlist" => format!("{} hat dir eine Playlist geschickt – unter „Freunde“", m.from_name),
                 "invite" => format!("{} lädt dich zum Zusammen hören ein – unter „Freunde“", m.from_name),
+                "shared" => format!("{} lädt dich zu einer gemeinsamen Playlist ein – unter „Freunde“", m.from_name),
                 _ => String::new(),
             };
             if !text.is_empty() {
@@ -1019,7 +1036,7 @@ impl App {
     }
 
     /// Aufgabe im Hintergrund; danach Meldung und Seite neu
-    fn friend_spawn<F, Fut>(self: &Arc<Self>, task: F)
+    pub(crate) fn friend_spawn<F, Fut>(self: &Arc<Self>, task: F)
     where
         F: FnOnce(Arc<App>, String) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<String, String>> + Send + 'static,
@@ -1126,7 +1143,7 @@ impl App {
     }
 
     /// Nachricht an einen Freund schreiben
-    async fn friend_send(self: &Arc<Self>, me: &str, to: &str, kind: &str, extra: Value) -> Result<(), String> {
+    pub(crate) async fn friend_send(self: &Arc<Self>, me: &str, to: &str, kind: &str, extra: Value) -> Result<(), String> {
         self.friend_send_allowed(to, kind)?;
         let my_name = self.account.logged_in().map(|s| s.name).unwrap_or_default();
         let mut data = json!({ "kind": kind, "from": me, "fromName": my_name, "to": to, "at": now_ms() });
@@ -1142,10 +1159,10 @@ impl App {
     }
 
     /// Spamschutz vor dem Senden: Fehlertext, wenn an `to` gerade zu viel ging
-    fn friend_send_allowed(&self, to: &str, kind: &str) -> Result<(), String> {
+    pub(crate) fn friend_send_allowed(&self, to: &str, kind: &str) -> Result<(), String> {
         let check = self.friends.limiter.lock().unwrap().check(to, kind, now_ms());
         check.map_err(|wait| {
-            let what = if kind == "invite" { "die nächste Einladung" } else { "wieder etwas" };
+            let what = if kind == "invite" || kind == "shared" { "die nächste Einladung" } else { "wieder etwas" };
             format!(
                 "Nicht so schnell – an {} kannst du {what} in {} schicken.",
                 self.friends.name_of(to),
@@ -1257,7 +1274,7 @@ impl App {
     }
 
     /// Nachricht erledigt: hier und in der Cloud entfernen
-    fn friend_forget_message(self: &Arc<Self>, id: &str) {
+    pub(crate) fn friend_forget_message(self: &Arc<Self>, id: &str) {
         self.friends.inbox.lock().unwrap().retain(|m| m.id != id);
         if let Some(known) = self.friends.known.lock().unwrap().as_mut() {
             known.remove(id);
@@ -1330,6 +1347,12 @@ impl App {
 /// Nur für automatische Tests (WAVELY_TEST_STEPS „friends-demo“): Beispieldaten zeigen, ohne
 /// Konto und ohne Firebase (nichts wird gespeichert)
 pub fn demo(app: &Arc<App>) {
+    demo_data(app);
+    app.show_view("friends");
+}
+
+/// Beispiel-Freunde, -Aktivität und -Nachrichten (auch für die Demo gemeinsamer Playlists)
+pub fn demo_data(app: &Arc<App>) {
     let now = now_ms();
     let song = |id: &str, title: &str, artist: &str| Track {
         source: "youtube".into(),
@@ -1365,6 +1388,7 @@ pub fn demo(app: &Arc<App>) {
         track: None,
         playlist: None,
         room: None,
+        shared: None,
     };
     let mut song_msg = message("m1", "song", "lea", "Lea");
     song_msg.track = Some(song("fJ9rUzIMcZQ", "Bohemian Rhapsody", "Queen"));
@@ -1372,7 +1396,9 @@ pub fn demo(app: &Arc<App>) {
     list_msg.playlist = Some(("Sommer".into(), vec![song("a", "Eins", "A"), song("b", "Zwei", "B")]));
     let mut invite = message("m3", "invite", "lea", "Lea");
     invite.room = Some("ABC234".into());
-    *f.inbox.lock().unwrap() = vec![message("req_jana_me", "request", "jana", "Jana"), song_msg, list_msg, invite];
+    let mut shared = message("m4", "shared", "tom", "Tom");
+    shared.shared = Some(("tom-list".into(), "Partyhits".into()));
+    *f.inbox.lock().unwrap() = vec![message("req_jana_me", "request", "jana", "Jana"), song_msg, list_msg, invite, shared];
     let mut out = message("req_me_paul", "request", "me", "Test");
     out.to = "paul".into();
     out.to_name = "Paul".into();
@@ -1381,7 +1407,6 @@ pub fn demo(app: &Arc<App>) {
     f.loaded.store(true, Ordering::SeqCst);
     f.last_fetch.store(now + 3_600_000, Ordering::SeqCst);
     app.friends_badge();
-    app.show_view("friends");
 }
 
 #[cfg(test)]

@@ -439,6 +439,15 @@ component Sidebar inherits Rectangle {
                             padding-left: 10px;
                             padding-right: 8px;
                             spacing: 8px;
+                            // Gemeinsame Playlist (mit Freunden): Symbol vor dem Namen
+                            if playlist.icon != "": VerticalLayout {
+                                alignment: center;
+                                Icon {
+                                    path: playlist.icon;
+                                    size: 14px;
+                                    color: active || drop-over ? Theme.accent : Theme.text-dim;
+                                }
+                            }
                             Text {
                                 horizontal-stretch: 1;
                                 text: playlist.label;

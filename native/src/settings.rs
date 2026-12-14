@@ -583,6 +583,11 @@ impl App {
             self.friend_action(rest);
             return true;
         }
+        // Gemeinsame Playlists (Playlist-Seite, Einladungen unter „Freunde“)
+        if let Some(rest) = action.strip_prefix("shared:") {
+            self.shared_action(rest);
+            return true;
+        }
         if action == "account-logout" {
             self.account_logout();
             return true;

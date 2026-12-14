@@ -204,6 +204,8 @@ impl App {
                 });
             }
             PageKind::Playlist(id) => {
+                // Gemeinsame Playlist: im Hintergrund nachsehen, ob andere etwas geändert haben
+                self.shared_page_shown(&id);
                 let data = wavely::playlist_page(self, &id);
                 self.set_page(data, back, false);
             }
@@ -496,6 +498,10 @@ impl App {
             }
             "rename-playlist" => {
                 if let Some(PageKind::Playlist(id)) = self.current_page() {
+                    if !self.playlists.lock().unwrap().is_mine(&id) {
+                        self.toast("Umbenennen kann nur, wer die Playlist erstellt hat.", true);
+                        return;
+                    }
                     self.ask_playlist_name(Some(id));
                 }
             }

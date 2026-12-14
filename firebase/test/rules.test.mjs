@@ -1,4 +1,4 @@
-// Tests für firebase/firestore.rules (Freunde, Aktivität, Nachrichten, Blockieren, Punkte) im lokalen
+// Tests für firebase/firestore.rules (Freunde, Aktivität, Nachrichten, Blockieren, Punkte, gemeinsame Playlists) im lokalen
 // Firebase-Emulator – berührt das echte Projekt nicht (Fantasie-Projekt „demo-wavely“).
 //
 // Einmalig in einem leeren Ordner:  npm i firebase-tools @firebase/rules-unit-testing firebase
@@ -6,7 +6,7 @@
 //   npx firebase emulators:exec --only firestore --project demo-wavely "node rules.test.mjs <Pfad>/firebase/firestore.rules"
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, deleteDoc, updateDoc, collection, query, where, getDocs, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, setDoc, deleteDoc, updateDoc, collection, query, where, getDocs, writeBatch, arrayUnion, arrayRemove, increment } from 'firebase/firestore';
 
 const env = await initializeTestEnvironment({
   projectId: 'demo-wavely',
@@ -112,6 +112,79 @@ await t('punkte: Freund liest fehlendes Dokument', assertSucceeds(getDoc(doc(A, 
 await t('punkte: eigene Buchungen', assertSucceeds(setDoc(doc(A, 'users/alice/points/ns_x'), { id: 'ns_x', reason: 'new_song', amount: 10, at: 1 })));
 await t('punkte: fremde Buchungen nicht lesbar', assertFails(getDoc(doc(B, 'users/alice/points/ns_x'))));
 await t('punkte: Freund löscht meinen Stand nicht', assertFails(deleteDoc(doc(B, 'scores/alice'))));
+
+// Gemeinsame Playlists (alice besitzt, bob ist eingeladen, carol ist fremd)
+{
+  const SP = 'sharedPlaylists/sp1';
+  const base = { owner: 'alice', name: 'Roadtrip', members: ['alice'], names: { alice: 'Alice', bob: 'Bob' }, invited: ['bob'], mode: 'add', rev: 0, createdAt: 1 };
+  const item = (by, extra = {}) => ({ track: { source: 'youtube', id: 'v', title: 'T' }, addedBy: by, addedByName: by, addedAt: 1, pos: 1.5, ...extra });
+  const withRev = (db, writes) => { const b = writeBatch(db); writes(b); b.update(doc(db, SP), { rev: increment(1) }); return b.commit(); };
+  await t('gemeinsam: als jemand anders anlegen verboten', assertFails(setDoc(doc(B, SP), base)));
+  await t('gemeinsam: mit fremden Mitgliedern anlegen verboten', assertFails(setDoc(doc(A, SP), { ...base, members: ['alice', 'carol'] })));
+  await t('gemeinsam: unbekanntes Feld verboten', assertFails(setDoc(doc(A, SP), { ...base, evil: 1 })));
+  await t('gemeinsam: unbekannte Rechte verboten', assertFails(setDoc(doc(A, SP), { ...base, mode: 'alles' })));
+  await t('gemeinsam: alice legt an (bob eingeladen)', assertSucceeds(setDoc(doc(A, SP), base)));
+  await t('gemeinsam: alice lädt Songs hoch', assertSucceeds(setDoc(doc(A, SP + '/items/a1'), item('alice', { pos: 1 }))));
+  await t('gemeinsam: Einladung über inbox an Freund', assertSucceeds(setDoc(doc(A, 'inbox/sh1'), { kind: 'shared', from: 'alice', fromName: 'Alice', to: 'bob', at: 3, shared: { id: 'sp1', name: 'Roadtrip' } })));
+  await t('gemeinsam: Einladung an Nicht-Freund verboten', assertFails(setDoc(doc(A, 'inbox/sh2'), { kind: 'shared', from: 'alice', fromName: 'Alice', to: 'carol', at: 3, shared: { id: 'sp1', name: 'R' } })));
+  await t('gemeinsam: Einladung ohne ID verboten', assertFails(setDoc(doc(A, 'inbox/sh3'), { kind: 'shared', from: 'alice', fromName: 'Alice', to: 'bob', at: 3, shared: 'sp1' })));
+  await t('gemeinsam: Eingeladener liest Playlist', assertSucceeds(getDoc(doc(B, SP))));
+  await t('gemeinsam: Eingeladener liest Songs noch nicht', assertFails(getDoc(doc(B, SP + '/items/a1'))));
+  await t('gemeinsam: Eingeladener fügt noch nichts hinzu', assertFails(setDoc(doc(B, SP + '/items/b0'), item('bob'))));
+  await t('gemeinsam: Fremde lesen nicht', assertFails(getDoc(doc(C, SP))));
+  await t('gemeinsam: Fremde lesen Songs nicht', assertFails(getDoc(doc(C, SP + '/items/a1'))));
+  await t('gemeinsam: Fremde treten nicht bei', assertFails(updateDoc(doc(C, SP), { members: arrayUnion('carol'), 'names.carol': 'Carol' })));
+  await t('gemeinsam: beim Annehmen niemand anderen mitbringen', assertFails(updateDoc(doc(B, SP), { members: arrayUnion('bob', 'carol'), invited: arrayRemove('bob'), 'names.bob': 'Bob' })));
+  await t('gemeinsam: beim Annehmen keine Rechte ändern', assertFails(updateDoc(doc(B, SP), { members: arrayUnion('bob'), invited: arrayRemove('bob'), 'names.bob': 'Bob', mode: 'edit' })));
+  await t('gemeinsam: beim Annehmen fremde Namen nicht ändern', assertFails(updateDoc(doc(B, SP), { members: arrayUnion('bob'), invited: arrayRemove('bob'), 'names.bob': 'Bob', 'names.alice': 'X' })));
+  await t('gemeinsam: bob nimmt an', assertSucceeds(updateDoc(doc(B, SP), { members: arrayUnion('bob'), invited: arrayRemove('bob'), 'names.bob': 'Bobby' })));
+  await t('gemeinsam: Mitglied liest Songs', assertSucceeds(getDocs(collection(B, SP + '/items'))));
+  await t('gemeinsam: Mitglied findet seine Playlists (array-contains)', assertSucceeds(getDocs(query(collection(B, 'sharedPlaylists'), where('members', 'array-contains', 'bob')))));
+  await t('gemeinsam: Fremde finden sie nicht', assertFails(getDocs(query(collection(C, 'sharedPlaylists'), where('members', 'array-contains', 'alice')))));
+  await t('gemeinsam: bob fügt Song hinzu (mit Zähler)', assertSucceeds(withRev(B, (b) => b.set(doc(B, SP + '/items/b1'), item('bob')))));
+  await t('gemeinsam: Song im Namen anderer verboten', assertFails(setDoc(doc(B, SP + '/items/b2'), item('alice'))));
+  await t('gemeinsam: Song mit unbekanntem Feld verboten', assertFails(setDoc(doc(B, SP + '/items/b3'), item('bob', { evil: 1 }))));
+  await t('gemeinsam: Zähler um 2 verboten', assertFails(updateDoc(doc(B, SP), { rev: increment(2) })));
+  await t('gemeinsam: Zähler um 1 erlaubt', assertSucceeds(updateDoc(doc(B, SP), { rev: increment(1) })));
+  await t('gemeinsam: Fremde zählen nicht', assertFails(updateDoc(doc(C, SP), { rev: increment(1) })));
+  // Nur hinzufügen
+  await t('nur hinzufügen: Mitglied verschiebt nicht', assertFails(updateDoc(doc(B, SP + '/items/a1'), { pos: 9 })));
+  await t('nur hinzufügen: Mitglied entfernt fremden Song nicht', assertFails(deleteDoc(doc(B, SP + '/items/a1'))));
+  await t('nur hinzufügen: Mitglied entfernt eigenen Song', assertSucceeds(withRev(B, (b) => b.delete(doc(B, SP + '/items/b1')))));
+  await t('gemeinsam: Mitglied benennt nicht um', assertFails(updateDoc(doc(B, SP), { name: 'Meins' })));
+  await t('gemeinsam: Mitglied ändert Rechte nicht', assertFails(updateDoc(doc(B, SP), { mode: 'edit' })));
+  await t('gemeinsam: Mitglied entfernt Besitzer nicht', assertFails(updateDoc(doc(B, SP), { members: arrayRemove('alice') })));
+  await t('gemeinsam: Mitglied lädt nicht ein', assertFails(updateDoc(doc(B, SP), { invited: arrayUnion('carol'), 'names.carol': 'Carol' })));
+  await t('gemeinsam: Besitzer verschiebt', assertSucceeds(withRev(A, (b) => b.update(doc(A, SP + '/items/a1'), { pos: 3 }))));
+  // Alles bearbeiten
+  await t('gemeinsam: Besitzer stellt „alles bearbeiten“ ein', assertSucceeds(updateDoc(doc(A, SP), { mode: 'edit' })));
+  await t('alles bearbeiten: Mitglied verschiebt', assertSucceeds(withRev(B, (b) => b.update(doc(B, SP + '/items/a1'), { pos: 0.5 }))));
+  await t('alles bearbeiten: Song selbst ändern verboten', assertFails(updateDoc(doc(B, SP + '/items/a1'), { addedBy: 'bob' })));
+  await t('alles bearbeiten: Mitglied entfernt fremden Song', assertSucceeds(deleteDoc(doc(B, SP + '/items/a1'))));
+  await t('alles bearbeiten: Rechte bleiben beim Besitzer', assertFails(updateDoc(doc(B, SP), { mode: 'add' })));
+  // Mitglieder verwalten
+  await t('gemeinsam: Besitzer gibt nicht ab', assertFails(updateDoc(doc(A, SP), { owner: 'bob' })));
+  await t('gemeinsam: Besitzer lädt carol ein', assertSucceeds(updateDoc(doc(A, SP), { invited: arrayUnion('carol'), 'names.carol': 'Carol' })));
+  await t('gemeinsam: carol lehnt ab', assertSucceeds(updateDoc(doc(C, SP), { invited: arrayRemove('carol') })));
+  await t('gemeinsam: nach Ablehnen nicht mehr lesbar', assertFails(getDoc(doc(C, SP))));
+  await t('gemeinsam: Besitzer entfernt bob', assertSucceeds(updateDoc(doc(A, SP), { members: arrayRemove('bob'), invited: arrayRemove('bob') })));
+  await t('gemeinsam: Entfernter liest Songs nicht mehr', assertFails(getDocs(collection(B, SP + '/items'))));
+  await t('gemeinsam: Entfernter fügt nichts hinzu', assertFails(setDoc(doc(B, SP + '/items/b9'), item('bob'))));
+  await t('gemeinsam: Entfernter tritt nicht selbst wieder bei', assertFails(updateDoc(doc(B, SP), { members: arrayUnion('bob') })));
+  await t('gemeinsam: Besitzer lädt bob wieder ein', assertSucceeds(updateDoc(doc(A, SP), { invited: arrayUnion('bob') })));
+  await t('gemeinsam: bob nimmt wieder an', assertSucceeds(updateDoc(doc(B, SP), { members: arrayUnion('bob'), invited: arrayRemove('bob'), 'names.bob': 'Bob' })));
+  await t('gemeinsam: Besitzer tritt nicht aus (nur beenden)', assertFails(updateDoc(doc(A, SP), { members: arrayRemove('alice') })));
+  await t('gemeinsam: bob tritt aus', assertSucceeds(updateDoc(doc(B, SP), { members: arrayRemove('bob') })));
+  await t('gemeinsam: nach Austritt nicht mehr lesbar', assertFails(getDoc(doc(B, SP))));
+  await t('gemeinsam: Mitglied löscht Playlist nicht', assertFails(deleteDoc(doc(C, SP))));
+  await setDoc(doc(A, SP + '/items/a2'), item('alice'));
+  {
+    const batch = writeBatch(A);
+    batch.delete(doc(A, SP + '/items/a2'));
+    batch.delete(doc(A, SP));
+    await t('gemeinsam: Besitzer beendet (Songs und Playlist in einem Schritt)', assertSucceeds(batch.commit()));
+  }
+}
 
 // Freundschaft beenden
 await t('freundschaft: Dritte beenden nicht', assertFails(deleteDoc(doc(C, 'friendships/alice_bob'))));

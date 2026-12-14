@@ -32,7 +32,8 @@ const TOTAL: Limit = Limit { max: 40, window: HOUR };
 
 fn group(kind: &str) -> &'static str {
     match kind {
-        "song" | "playlist" => "share",
+        // Einladungen zu gemeinsamen Playlists zählen wie geschickte Playlists
+        "song" | "playlist" | "shared" => "share",
         "invite" => "invite",
         _ => "",
     }

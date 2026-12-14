@@ -32,6 +32,7 @@ mod player;
 mod problem;
 mod services;
 mod settings;
+mod shared;
 mod shuffle;
 mod sort;
 mod soundcloud_view;
@@ -162,6 +163,8 @@ pub struct App {
     pub account: account::Account,
     /// Freunde (Liste, Nachrichten, Aktivität)
     pub friends: friends::Friends,
+    /// Gemeinsame Playlists (Abgleich mit sharedPlaylists/)
+    pub shared: shared::SharedState,
     /// Zählt Anmeldungen: ein alter Abgleich hört auf, wenn sich jemand neu anmeldet
     pub sync_generation: AtomicU64,
     pub sync_status: Mutex<String>,
@@ -1264,6 +1267,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         settings: Mutex::new(settings.clone()),
         account: account::Account::new(&paths),
         friends: Default::default(),
+        shared: Default::default(),
         paths: paths.clone(),
         local_tracks: Mutex::new(Vec::new()),
         offline: offline::Offline::new(&paths),
@@ -1772,6 +1776,8 @@ fn run_test_steps(app: Arc<App>, steps: String) {
             }
             "admin-demo" => crate::admin_errors::demo(&app),
             "friends-demo" => friends::demo(&app),
+            // Gemeinsame Playlist mit Beispieldaten: als Besitzer bzw. als Mitglied
+            "shared-demo" => shared::demo(&app, arg != "member"),
             "points-demo" => points::demo(&app),
             "ytdebug" => {
                 let a = app.clone();

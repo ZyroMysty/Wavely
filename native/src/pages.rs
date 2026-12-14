@@ -55,6 +55,8 @@ pub struct PageData {
     /// Fehler beim Laden (Zeile der Meldung, Dienst, was nicht geklappt hat, Fehler) – wird
     /// beim Laden still wiederholt und erst danach gemeldet (siehe `App::load_remote`)
     pub problem: Option<PageProblem>,
+    /// Eigener Text statt des Albums je Song („source:id“), z. B. wer ihn hinzugefügt hat
+    pub notes: std::collections::HashMap<String, String>,
 }
 
 #[derive(Clone, Debug)]
@@ -198,6 +200,9 @@ pub fn show(app: &Arc<App>, ui: &crate::AppWindow, page: &PageData) {
                     row_covers.push((i, url, covers::LIST_SIZE));
                 }
                 let mut row = track_row(&page.tracks[t]);
+                if let Some(note) = page.notes.get(&crate::wavely::key_of(&page.tracks[t])) {
+                    row.album = note.clone().into();
+                }
                 // Eigener Text statt der Länge (z. B. „12×“ im Rückblick)
                 if !r.subtext.is_empty() {
                     row.duration = r.subtext.clone().into();

@@ -1,5 +1,10 @@
 //! Wavely-Playlists: Songs aus allen Quellen gemischt (gleiches Format wie playlists.svelte.js,
 //! gespeichert als playlists.json). Jede Playlist und jeder Eintrag hat eine eindeutige ID.
+//!
+//! Gemeinsame Playlists (`shared` gesetzt) liegen in der Cloud unter sharedPlaylists/{id}
+//! (siehe shared.rs). Änderungen daran werden hier als `SharedOp` vorgemerkt und von
+//! `App::shared_flush` einzeln hochgeladen: jeder Song ist ein eigenes Dokument, die Reihenfolge
+//! eine Zahl (`pos`) – so gehen bei gleichzeitigen Änderungen keine Songs verloren.
 
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +19,9 @@ pub struct Playlist {
     pub created_at: u64,
     pub updated_at: u64,
     pub items: Vec<Item>,
+    /// Gemeinsame Playlist (mit Freunden): Mitglieder und Rechte
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared: Option<Shared>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -22,6 +30,101 @@ pub struct Item {
     pub id: String,
     pub added_at: u64,
     pub track: Track,
+    /// Gemeinsame Playlist: wer den Song hinzugefügt hat (UID, Name) und Stelle in der Reihenfolge
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub added_by: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub added_by_name: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub pos: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Member {
+    pub uid: String,
+    pub name: String,
+}
+
+/// Mitglieder dürfen nur Songs hinzufügen (und eigene wieder entfernen)
+pub const MODE_ADD: &str = "add";
+/// Mitglieder dürfen alles bearbeiten: hinzufügen, entfernen, Reihenfolge
+pub const MODE_EDIT: &str = "edit";
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Shared {
+    pub owner: String,
+    /// Alle Mitglieder (der Besitzer zuerst)
+    pub members: Vec<Member>,
+    /// Eingeladen, noch nicht angenommen
+    pub invited: Vec<Member>,
+    /// `MODE_ADD` oder `MODE_EDIT`
+    pub mode: String,
+    /// Zähler der Song-Änderungen in der Cloud (neu laden, wenn er sich ändert)
+    pub rev: i64,
+}
+
+impl Shared {
+    pub fn is_owner(&self, me: &str) -> bool {
+        !me.is_empty() && self.owner == me
+    }
+
+    /// Entfernen und Reihenfolge ändern
+    pub fn can_edit(&self, me: &str) -> bool {
+        self.is_owner(me) || (self.mode == MODE_EDIT && self.members.iter().any(|m| m.uid == me))
+    }
+
+    /// Einen bestimmten Eintrag entfernen (eigene Songs immer)
+    pub fn can_remove(&self, me: &str, item: &Item) -> bool {
+        self.can_edit(me) || (!me.is_empty() && item.added_by == me)
+    }
+
+    pub fn name_of(&self, uid: &str) -> String {
+        self.members.iter().chain(self.invited.iter()).find(|m| m.uid == uid).map(|m| m.name.clone()).unwrap_or_else(|| "Jemand".into())
+    }
+}
+
+/// Vorgemerkte Änderung an einer gemeinsamen Playlist (für die Cloud)
+#[derive(Clone, Debug, PartialEq)]
+pub enum SharedOp {
+    Add { playlist: String, item: Item },
+    Pos { playlist: String, item: String, pos: f64 },
+    Remove { playlist: String, item: String },
+    Rename { playlist: String, name: String },
+}
+
+impl SharedOp {
+    pub fn playlist(&self) -> &str {
+        match self {
+            SharedOp::Add { playlist, .. } | SharedOp::Pos { playlist, .. } | SharedOp::Remove { playlist, .. } | SharedOp::Rename { playlist, .. } => playlist,
+        }
+    }
+}
+
+impl PartialEq for Item {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.pos == other.pos && self.added_by == other.added_by
+    }
+}
+
+/// Stelle zwischen zwei Nachbarn (None = Anfang/Ende)
+pub fn pos_between(prev: Option<f64>, next: Option<f64>) -> f64 {
+    match (prev, next) {
+        (None, None) => 1.0,
+        (Some(p), None) => p + 1.0,
+        (None, Some(n)) => n - 1.0,
+        (Some(p), Some(n)) => (p + n) / 2.0,
+    }
+}
+
+/// Reihenfolge einer gemeinsamen Playlist: nach Stelle, bei Gleichstand nach Zeit und ID
+pub fn sort_items(items: &mut [Item]) {
+    items.sort_by(|a, b| a.pos.total_cmp(&b.pos).then(a.added_at.cmp(&b.added_at)).then_with(|| a.id.cmp(&b.id)));
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -56,12 +159,16 @@ pub struct Playlists {
     pub list: Vec<Playlist>,
     /// Gelöschte IDs seit dem letzten Abgleich (für die Cloud)
     pub deleted: Vec<String>,
+    /// Ich (für gemeinsame Playlists: wer hinzufügt, was ich darf)
+    pub me: Member,
+    /// Noch nicht hochgeladene Änderungen an gemeinsamen Playlists
+    pub ops: Vec<SharedOp>,
 }
 
 impl Playlists {
     pub fn load(store: &crate::store::Store) -> Self {
         let file: File = serde_json::from_value(store.playlists_raw()).unwrap_or_default();
-        Self { list: file.playlists, deleted: Vec::new() }
+        Self { list: file.playlists, ..Default::default() }
     }
 
     pub fn save(&self, store: &crate::store::Store) {
@@ -84,18 +191,44 @@ impl Playlists {
             description: String::new(),
             created_at: now,
             updated_at: now,
-            items: tracks.into_iter().map(|track| Item { id: new_id(), added_at: now, track: slim(track) }).collect(),
+            items: tracks.into_iter().map(|track| Item { id: new_id(), added_at: now, track: slim(track), ..Default::default() }).collect(),
+            shared: None,
         };
         let id = playlist.id.clone();
         self.list.insert(0, playlist);
         id
     }
 
+    /// Darf ich diese Playlist umbenennen bzw. löschen? (Gemeinsame: nur der Besitzer)
+    pub fn is_mine(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|p| p.shared.as_ref().is_none_or(|s| s.is_owner(&self.me.uid)))
+    }
+
+    /// Darf ich Einträge entfernen und die Reihenfolge ändern?
+    pub fn can_edit(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|p| p.shared.as_ref().is_none_or(|s| s.can_edit(&self.me.uid)))
+    }
+
+    /// Darf ich diesen Eintrag entfernen?
+    pub fn can_remove(&self, id: &str, index: usize) -> bool {
+        self.get(id).is_some_and(|p| match (&p.shared, p.items.get(index)) {
+            (None, _) => true,
+            (Some(s), Some(item)) => s.can_remove(&self.me.uid, item),
+            (Some(_), None) => false,
+        })
+    }
+
     pub fn rename(&mut self, id: &str, name: &str) {
+        if !self.is_mine(id) {
+            return;
+        }
         if let Some(p) = self.list.iter_mut().find(|p| p.id == id) {
             if !name.trim().is_empty() {
                 p.name = name.trim().to_string();
                 p.updated_at = now_ms();
+                if p.shared.is_some() {
+                    self.ops.push(SharedOp::Rename { playlist: id.to_string(), name: p.name.clone() });
+                }
             }
         }
     }
@@ -107,38 +240,43 @@ impl Playlists {
 
     /// Songs anhängen; gibt die Anzahl der neuen zurück (Doppelte werden übersprungen)
     pub fn add(&mut self, id: &str, tracks: Vec<Track>) -> usize {
-        let Some(p) = self.list.iter_mut().find(|p| p.id == id) else { return 0 };
-        let mut existing: std::collections::HashSet<String> =
-            p.items.iter().map(|i| format!("{}:{}", i.track.source, i.track.id)).collect();
-        let now = now_ms();
-        let mut added = 0;
-        for track in tracks {
-            if existing.insert(format!("{}:{}", track.source, track.id)) {
-                p.items.push(Item { id: new_id(), added_at: now, track: slim(track) });
-                added += 1;
-            }
+        let len = self.get(id).map_or(0, |p| p.items.len());
+        self.insert(id, len, tracks)
+    }
+
+    /// Neuer Eintrag (bei gemeinsamen Playlists mit „von wem“)
+    fn new_item(&self, shared: bool, now: u64, track: Track) -> Item {
+        let mut item = Item { id: new_id(), added_at: now, track: slim(track), ..Default::default() };
+        if shared {
+            item.added_by = self.me.uid.clone();
+            item.added_by_name = self.me.name.clone();
         }
-        if added > 0 {
-            p.updated_at = now;
-        }
-        added
+        item
     }
 
     /// Songs an Stelle `at` einfügen (Ziehen); Doppelte werden übersprungen
     pub fn insert(&mut self, id: &str, at: usize, tracks: Vec<Track>) -> usize {
-        let Some(p) = self.list.iter_mut().find(|p| p.id == id) else { return 0 };
+        let Some(index) = self.list.iter().position(|p| p.id == id) else { return 0 };
+        let shared = self.list[index].shared.is_some();
         let mut existing: std::collections::HashSet<String> =
-            p.items.iter().map(|i| format!("{}:{}", i.track.source, i.track.id)).collect();
+            self.list[index].items.iter().map(|i| format!("{}:{}", i.track.source, i.track.id)).collect();
         let now = now_ms();
-        let mut at = at.min(p.items.len());
+        let mut at = at.min(self.list[index].items.len());
         let mut added = 0;
         for track in tracks {
             if existing.insert(format!("{}:{}", track.source, track.id)) {
-                p.items.insert(at, Item { id: new_id(), added_at: now, track: slim(track) });
+                let mut item = self.new_item(shared, now, track);
+                let p = &mut self.list[index];
+                if shared {
+                    item.pos = pos_between(at.checked_sub(1).map(|i| p.items[i].pos), p.items.get(at).map(|i| i.pos));
+                    self.ops.push(SharedOp::Add { playlist: id.to_string(), item: item.clone() });
+                }
+                p.items.insert(at, item);
                 at += 1;
                 added += 1;
             }
         }
+        let p = &mut self.list[index];
         if added > 0 {
             p.updated_at = now;
         }
@@ -147,6 +285,9 @@ impl Playlists {
 
     /// Eintrag verschieben: von `from` in die Lücke `gap` (0 = ganz oben, len = ganz unten)
     pub fn move_item(&mut self, id: &str, from: usize, gap: usize) -> bool {
+        if !self.can_edit(id) {
+            return false;
+        }
         let Some(p) = self.list.iter_mut().find(|p| p.id == id) else { return false };
         if from >= p.items.len() {
             return false;
@@ -158,16 +299,62 @@ impl Playlists {
         let item = p.items.remove(from);
         p.items.insert(to, item);
         p.updated_at = now_ms();
+        if p.shared.is_some() {
+            let prev = to.checked_sub(1).map(|i| p.items[i].pos);
+            let next = p.items.get(to + 1).map(|i| i.pos);
+            let pos = pos_between(prev, next);
+            // Kein Platz mehr zwischen den Nachbarn (gleiche Zahlen): alle neu durchzählen
+            if prev.is_some_and(|v| pos <= v) || next.is_some_and(|v| pos >= v) {
+                for (i, item) in p.items.iter_mut().enumerate() {
+                    let pos = (i + 1) as f64;
+                    if item.pos != pos {
+                        item.pos = pos;
+                        self.ops.push(SharedOp::Pos { playlist: id.to_string(), item: item.id.clone(), pos });
+                    }
+                }
+            } else {
+                p.items[to].pos = pos;
+                self.ops.push(SharedOp::Pos { playlist: id.to_string(), item: p.items[to].id.clone(), pos });
+            }
+        }
         true
     }
 
-    pub fn remove_item(&mut self, id: &str, index: usize) {
+    /// Eintrag entfernen; `false`, wenn ich das bei einer gemeinsamen Playlist nicht darf
+    pub fn remove_item(&mut self, id: &str, index: usize) -> bool {
+        if !self.can_remove(id, index) {
+            return false;
+        }
         if let Some(p) = self.list.iter_mut().find(|p| p.id == id) {
             if index < p.items.len() {
-                p.items.remove(index);
+                let item = p.items.remove(index);
                 p.updated_at = now_ms();
+                if p.shared.is_some() {
+                    self.ops.push(SharedOp::Remove { playlist: id.to_string(), item: item.id });
+                }
             }
         }
+        true
+    }
+
+    /// Songs einer gemeinsamen Playlist aus der Cloud übernehmen. Pfade lokaler Dateien (nur auf
+    /// diesem PC bekannt) bleiben erhalten. Gibt zurück, ob sich etwas geändert hat.
+    pub fn set_shared_items(&mut self, id: &str, mut items: Vec<Item>) -> bool {
+        let Some(p) = self.list.iter_mut().find(|p| p.id == id) else { return false };
+        sort_items(&mut items);
+        for item in items.iter_mut() {
+            if let Some(own) = p.items.iter().find(|o| o.id == item.id) {
+                if own.track.path.is_some() {
+                    item.track = own.track.clone();
+                }
+            }
+        }
+        if p.items == items {
+            return false;
+        }
+        p.items = items;
+        p.updated_at = now_ms();
+        true
     }
 
     /// Stand aus der Cloud übernehmen: neuere Fassungen ersetzen, gelöschte entfernen.
@@ -176,6 +363,10 @@ impl Playlists {
         let mut changed = false;
         for (r, deleted) in remote {
             let index = self.list.iter().position(|p| p.id == r.id);
+            // Gemeinsame Playlists gleicht shared.rs ab (hier liegt höchstens ein alter Stand)
+            if index.is_some_and(|i| self.list[i].shared.is_some()) || r.shared.is_some() {
+                continue;
+            }
             if deleted {
                 if let Some(i) = index {
                     if self.list[i].updated_at <= r.updated_at {
