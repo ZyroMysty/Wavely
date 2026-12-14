@@ -4,6 +4,15 @@ Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen w
 
 ## Unveröffentlicht
 
+## 1.2.0-test.2 – 2026-12-14
+- Zusammen hören läuft jetzt live: Play, Pause und Spulen passieren bei allen gleichzeitig
+- Party als Fernbedienung: selbst mithören oder nur steuern; der Gastgeber legt fest, was Mitglieder dürfen; im Raum-Menü sieht man, wer dabei ist
+- Punkte für jeden Song, den du zum ersten Mal hörst – mit Rangliste unter Freunden
+- Listen sortieren (Titel, Künstler, Album, Dauer, Hinzugefügt) oder eigene Reihenfolge per Ziehen
+- Strg + ↑/↓ für die Lautstärke; Tastenkürzel gehen auch nach dem Suchen
+- Schutz vor zu vielen Songs und Einladungen hintereinander
+- Weniger Wiedergabefehler bei einzelnen Songs und bei Ab-18-Songs
+
 ## 1.1.0 – 2026-12-06
 - Neue Startseite: Weiterhören an der alten Stelle, Tagesmixe, Neues von deinen Künstlern und Stimmungs-Knöpfe
 - „Dein Sound“: dein Rückblick als Story
