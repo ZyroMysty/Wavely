@@ -507,6 +507,37 @@ export component PageView inherits Rectangle {
                                 overflow: elide;
                             }
                         }
+                        // Fortschritt (Wochen-Challenges): Balken, geschafft mit Haken
+                        if row.label == "progress": HorizontalLayout {
+                            alignment: end;
+                            spacing: 10px;
+                            Rectangle {
+                                y: (parent.height - self.height) / 2;
+                                width: 140px;
+                                height: 8px;
+                                border-radius: 4px;
+                                background: Theme.surface-2;
+                                Rectangle {
+                                    x: 0;
+                                    width: parent.width * clamp(row.values[0], 0, 1);
+                                    height: parent.height;
+                                    border-radius: 4px;
+                                    background: Theme.accent;
+                                }
+                            }
+                            Rectangle {
+                                y: (parent.height - self.height) / 2;
+                                width: 22px;
+                                height: 22px;
+                                border-radius: 11px;
+                                background: row.number == 1 ? Theme.accent : Theme.accent.with-alpha(0);
+                                if row.number == 1: Icon {
+                                    path: Icons.check;
+                                    size: 16px;
+                                    color: #fff;
+                                }
+                            }
+                        }
                         // Schalter
                         if row.label == "toggle": Rectangle {
                             y: (parent.height - self.height) / 2;

@@ -1175,6 +1175,9 @@ impl App {
         let uid = uid.to_string();
         self.friend_spawn(move |app: Arc<App>, me: String| async move {
             app.friend_send(&me, &uid, "song", json!({ "track": track_value(&track) })).await?;
+            // Wochen-Challenge „Schick einem Freund einen Song“ (nur erfolgreich verschickte)
+            let song = crate::points::song_id(&track).unwrap_or_else(|| format!("{}:{}", track.source, track.id));
+            app.challenge_events(&[(crate::challenges::Kind::Share, format!("{uid}|{song}"))]);
             Ok(format!("„{}“ an {} geschickt", track.title, app.friends.name_of(&uid)))
         });
     }
@@ -1192,6 +1195,7 @@ impl App {
             let cut = tracks.len() > MAX_PLAYLIST;
             let list: Vec<Value> = tracks.iter().take(MAX_PLAYLIST).map(track_value).collect();
             app.friend_send(&me, &uid, "playlist", json!({ "playlist": { "name": name, "tracks": list } })).await?;
+            app.challenge_events(&[(crate::challenges::Kind::Share, format!("{uid}|playlist:{}", fnv_hash(&name)))]);
             let who = app.friends.name_of(&uid);
             Ok(if cut { format!("„{name}“ an {who} geschickt (die ersten {MAX_PLAYLIST} Songs)") } else { format!("„{name}“ an {who} geschickt") })
         });

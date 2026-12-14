@@ -379,6 +379,17 @@ impl App {
         self.room.lock().unwrap().as_ref().filter(|r| !r.is_host()).map(|r| r.mode)
     }
 
+    /// Gerade mit mindestens einer weiteren Person im Raum? (Wochen-Challenge „zusammen hören“)
+    pub fn together_with_others(&self) -> bool {
+        let room = self.room.lock().unwrap();
+        let Some(r) = room.as_ref() else { return false };
+        if !r.is_host() {
+            return r.connected;
+        }
+        let now = r.server_now();
+        r.members.iter().any(|m| m.uid != r.uid && now - m.last_seen < MEMBER_TIMEOUT_MS)
+    }
+
     /// Stelle, die gerade zu hören ist (genauer als der letzte Fortschritts-Stand)
     fn audio_position(self: &Arc<Self>) -> f64 {
         #[cfg(windows)]

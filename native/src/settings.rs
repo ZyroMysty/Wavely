@@ -65,7 +65,7 @@ const MODULES: &[(&str, &str, &str)] = &[
     ("lastfm", "Last.fm", "Scrobbeln und „Hört gerade“"),
     ("together", "Zusammen hören", "Knopf in der Player-Leiste"),
     ("friends", "Freunde", "Freundesliste, was Freunde hören, Songs schicken (braucht ein Wavely-Konto)"),
-    ("points", "Punkte", "Punkte für jeden Song, den du zum ersten Mal hörst – mit Rangliste unter Freunden"),
+    ("points", "Punkte", "Punkte für jeden Song, den du zum ersten Mal hörst, Bonus aus Wochen-Challenges – mit Rangliste unter Freunden"),
 ];
 
 /// Equalizer-Voreinstellungen (wie sound.svelte.js)

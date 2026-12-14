@@ -244,7 +244,9 @@ service cloud.firestore {
     // --- Punkte ---------------------------------------------------------------------------
     // Die Buchungen selbst liegen unter users/{uid}/points/{id} (Regel „Eigene Daten“ oben).
     // Punktestand für die Rangliste: schreiben nur ich, lesen nur ich und meine Freunde.
-    // Höchstwerte wie in Wavely: 100 neue Songs × 10 Punkte am Tag
+    // Höchstwerte wie in Wavely (points::MAX_WEEK/MAX_MONTH): 100 neue Songs × 10 Punkte am Tag,
+    // dazu Bonus aus den Wochen-Challenges (höchstens 500 je Woche; ein Monat berührt bis zu 6 Wochen)
+    // Woche: 7 × 1000 + 500 = 7500, Monat: 31 × 1000 + 6 × 500 = 34000
     function points(v, max) {
       return v is int && v >= 0 && v <= max;
     }
@@ -254,8 +256,8 @@ service cloud.firestore {
         && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['name', 'week', 'weekKey', 'month', 'monthKey', 'total', 'at'])
         && shortName(request.resource.data.name)
-        && points(request.resource.data.week, 7000)
-        && points(request.resource.data.month, 31000)
+        && points(request.resource.data.week, 7500)
+        && points(request.resource.data.month, 34000)
         && request.resource.data.total is int
         && request.resource.data.total >= request.resource.data.week
         && request.resource.data.total >= request.resource.data.month
