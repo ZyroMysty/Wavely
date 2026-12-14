@@ -45,6 +45,7 @@ impl App {
                 "next" => self.next(),
                 "mute" => self.toggle_mute(),
                 "like" => self.windows_action("like"),
+                "playlist" => self.mini_playlist_menu(),
                 // Das Neuzeichnen beim Zurückholen des Hauptfensters übernimmt win::taskbar
                 // (WM_SIZE nach dem Minimieren bzw. WM_PAINT); hier nur zur Sicherheit einmal
                 "closed" => self.force_full_repaint(),
@@ -78,6 +79,33 @@ impl App {
             },
             _ => {}
         }
+    }
+
+    /// Playlist-Knopf im Mini-Player: Windows-Menü am Knopf, dann dieselben Wege wie im Hauptfenster.
+    /// Braucht es eine Eingabe (Name der neuen Playlist, Nachfrage bei Doppelten), kommt das
+    /// Hauptfenster dafür nach vorn.
+    pub(crate) fn mini_playlist_menu(self: &Arc<Self>) {
+        let Some(track) = self.state.lock().unwrap().current().cloned() else { return };
+        let choices = self.playlist_choices(&track);
+        let mut entries = vec![Some(("Neue Playlist…".to_string(), false))];
+        if !choices.is_empty() {
+            entries.push(None);
+        }
+        entries.extend(choices.iter().map(|(_, name, has)| Some((name.clone(), *has))));
+        let Some(picked) = mini::pick(&entries) else { return };
+        if picked == 0 {
+            *self.dialog_tracks.lock().unwrap() = vec![track];
+            self.ask_playlist_name(None);
+        } else if let Some((id, ..)) = choices.get(picked - 2) {
+            self.playlist_add(id, vec![track]);
+        }
+        // Der Dialog wird über die Ereignisschleife geöffnet: erst danach nachsehen
+        let app = self.clone();
+        self.ui(move |ui| {
+            if ui.global::<crate::Dialog>().get_open() {
+                app.bring_to_front();
+            }
+        });
     }
 
     /// Zustand an den Mini-Player (im UI-Thread; ohne offenen Mini-Player passiert nichts)

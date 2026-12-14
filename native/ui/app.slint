@@ -42,6 +42,8 @@ export global Player {
     in property <bool> can-like;
     in property <bool> liked;
     callback toggle-like();
+    // Knopf „Zu Playlist hinzufügen“: links, unter dem Knopf, Oberkante des Knopfs (Menü geht nach oben auf)
+    callback playlist-menu(length, length, length);
     callback open-artist();
     // YouTube-Song: Klick aufs Cover öffnet das Video auf youtube.com im Browser
     in property <bool> can-open-video;
@@ -914,6 +916,12 @@ component PlayerBar inherits Rectangle {
                 on: Player.liked;
                 pop-key: Player.liked ? "liked" : "";
                 clicked => { Player.toggle-like(); }
+            }
+            if Player.has-track: IconButton {
+                y: (parent.height - self.height) / 2;
+                icon: Icons.playlist-add;
+                tooltip: "Zu Playlist hinzufügen";
+                clicked => { Player.playlist-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px, self.absolute-position.y); }
             }
         }
 
