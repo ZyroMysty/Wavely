@@ -1,11 +1,11 @@
 {
-  "version": "1.1.0",
-  "notes": "- Neue Startseite: Weiterhören an der alten Stelle, Tagesmixe, Neues von deinen Künstlern und Stimmungs-Knöpfe\n- „Dein Sound“: dein Rückblick als Story\n- Freunde: sehen, was sie hören, Songs schicken und zum Zusammenhören einladen\n- Wavely-Symbol neben der Uhr, auf Wunsch läuft die Musik beim Schließen weiter\n- Smart Shuffle und Hinweis bei doppelten Songs\n- Songs per Ziehen auf Playlists und in die Warteschlange\n- Weichere Animationen und verständlichere Fehlermeldungen",
-  "pub_date": "2026-12-06T00:48:46.555Z",
+  "version": "1.2.0-test.2",
+  "notes": "- Zusammen hören läuft jetzt live: Play, Pause und Spulen passieren bei allen gleichzeitig\n- Party als Fernbedienung: selbst mithören oder nur steuern; der Gastgeber legt fest, was Mitglieder dürfen; im Raum-Menü sieht man, wer dabei ist\n- Punkte für jeden Song, den du zum ersten Mal hörst – mit Rangliste unter Freunden\n- Listen sortieren (Titel, Künstler, Album, Dauer, Hinzugefügt) oder eigene Reihenfolge per Ziehen\n- Strg + ↑/↓ für die Lautstärke; Tastenkürzel gehen auch nach dem Suchen\n- Schutz vor zu vielen Songs und Einladungen hintereinander\n- Weniger Wiedergabefehler bei einzelnen Songs und bei Ab-18-Songs",
+  "pub_date": "2026-12-14T12:23:47.945Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NGJOUmhVeEl3N2FvNzVybkJQUnc3b1VzUk8vQkQ3eHZXV2Jldk9YZ2FnSnRtSm1BTHhWc3N6U2dFT0RlL0x1NkxaejN2T013RStrbnByUlVjVUxYZGcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTE4MTAzCWZpbGU6V2F2ZWx5XzEuMS4wX3g2NC1zZXR1cC5leGUKWUJod0ZBWjNIMzQ4c3Y3K2pkdzZxaGJ3eVR6dEhaellITjZ4Nmxmd29SRnEzZXphbGlaZjkzcUtRb3dlejdvZlNxZWVzV05sMjNRMU1iWnp0WHZ0RHc9PQo=",
-      "url": "https://github.com/ZyroMysty/Wavely/releases/download/v1.1.0/Wavely_1.1.0_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NFJ3VXBCVzlKdHlhekx6RFR4dW0zTkJvV3UvVlJuUjJsNW9TOGc5cVc0OUtVOEUyWkxBMTljcld3ZDdaaUtFVkhzaC9tc04xQzQxQURDMXMzYldpMHdZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjUwODg0CWZpbGU6V2F2ZWx5XzEuMi4wLXRlc3QuMl94NjQtc2V0dXAuZXhlCjFYMXI2Mm1Ga3B0YmJXSDkzMEU0MDRRdXBYc3VQVmdxQmVVR1N4UjhiUjFudENUbjBRSSsvb2JvOWJUaWpGNEt3aHJXQVpQMEZGOFNWbVJEZzMwS0FBPT0K",
+      "url": "https://github.com/ZyroMysty/Wavely/releases/download/v1.2.0-test.2/Wavely_1.2.0-test.2_x64-setup.exe"
     }
   }
 }
