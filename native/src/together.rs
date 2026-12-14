@@ -1257,28 +1257,15 @@ impl App {
         let check = |on: bool| if on { crate::icon::CHECK } else { "" };
         let items = match room {
             Some(r) if r.is_host() => {
-                let now = r.server_now();
-                let members: Vec<String> = r
-                    .members
-                    .iter()
-                    .filter(|m| now - m.last_seen < MEMBER_TIMEOUT_MS)
-                    .map(|m| match m.mode {
-                        Mode::Listen => format!("{} (hört mit)", m.name),
-                        Mode::Remote => format!("{} (Fernbedienung)", m.name),
-                    })
-                    .collect();
-                vec![
-                    item("together:copy", format!("Code {} · Link kopieren", r.code), crate::icon::COPY),
-                    item(
-                        "together:none",
-                        if members.is_empty() { "Noch niemand dabei".into() } else { format!("Dabei: {}", members.join(", ")) },
-                        crate::icon::GROUP,
-                    ),
+                let mut items = vec![item("together:copy", format!("Code {} · Link kopieren", r.code), crate::icon::COPY)];
+                items.extend(people(&r).into_iter().map(|(label, icon)| item("together:none", label, icon)));
+                items.extend([
                     line(item("together:perm-add", "Mitglieder dürfen Songs hinzufügen".into(), check(r.perms.add))),
                     item("together:perm-control", "… Play/Pause, Skip und Spulen".into(), check(r.perms.control)),
                     item("together:perm-order", "… Warteschlange ordnen und Songs entfernen".into(), check(r.perms.order)),
                     line(item("together:leave", "Beenden".into(), crate::icon::CLOSE)),
-                ]
+                ]);
+                items
             }
             Some(r) => {
                 let mut may = Vec::new();
@@ -1291,24 +1278,18 @@ impl App {
                 if r.perms.order {
                     may.push("Warteschlange ordnen");
                 }
-                vec![
-                    item(
-                        "together:none",
-                        match r.mode {
-                            Mode::Listen => format!("Du hörst mit {}", r.host_name),
-                            Mode::Remote => format!("Fernbedienung für {}", r.host_name),
-                        },
-                        crate::icon::GROUP,
-                    ),
-                    item(
+                let mut items: Vec<crate::MenuItem> = people(&r).into_iter().map(|(label, icon)| item("together:none", label, icon)).collect();
+                items.extend([
+                    line(item(
                         "together:none",
                         if may.is_empty() { "Du darfst nur zuhören".into() } else { format!("Du darfst: {}", may.join(", ")) },
                         crate::icon::CHECK,
-                    ),
+                    )),
                     line(item("together:mode-listen", "Selbst mithören (Ton auf diesem Gerät)".into(), check(r.mode == Mode::Listen))),
                     item("together:mode-remote", "Nur Fernbedienung (kein Ton hier)".into(), check(r.mode == Mode::Remote)),
                     line(item("together:leave", "Verlassen".into(), crate::icon::CLOSE)),
-                ]
+                ]);
+                items
             }
             None => vec![
                 item("together:start", "Raum öffnen (andere hören mit)".into(), crate::icon::GROUP),
@@ -1397,6 +1378,28 @@ impl App {
     }
 }
 
+/// Wer im Raum ist, fürs Raum-Menü: zuerst der Gastgeber, dann die Mitglieder (ohne lange Stille),
+/// man selbst mit „(du)“. Liefert (Text, Symbol).
+pub fn people(r: &Room) -> Vec<(String, &'static str)> {
+    let me = |uid: &str| if uid == r.uid { " (du)" } else { "" };
+    let host_name = if r.host_name.is_empty() { "Gastgeber" } else { r.host_name.as_str() };
+    let host_me = if r.is_host() { " (du)" } else { "" };
+    let mut out = vec![(format!("{host_name}{host_me} · Gastgeber"), crate::icon::SPEAKER)];
+    let now = r.server_now();
+    let active: Vec<&Member> = r.members.iter().filter(|m| now - m.last_seen < MEMBER_TIMEOUT_MS || m.uid == r.uid).collect();
+    if active.is_empty() {
+        out.push(("Noch niemand dabei".into(), crate::icon::GROUP));
+    }
+    for m in active {
+        let (what, icon) = match m.mode {
+            Mode::Listen => ("hört mit", crate::icon::HEADPHONES),
+            Mode::Remote => ("Fernbedienung", crate::icon::DEVICES),
+        };
+        out.push((format!("{}{} · {what}", m.name, me(&m.uid)), icon));
+    }
+    out
+}
+
 fn parse_members(tree: &Value) -> Vec<Member> {
     let mut members: Vec<Member> = tree
         .as_object()
@@ -1454,6 +1457,23 @@ pub fn collect_commands(path: &str, data: &Value, patch: bool, out: &mut Vec<(St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn people_list() {
+        let now = now_ms() as i64;
+        let member = |uid: &str, name: &str, mode: Mode, last_seen: i64| Member { uid: uid.into(), name: name.into(), mode, last_seen };
+        let mut r = Room { role: "guest".into(), uid: "me".into(), host_name: "Hanna".into(), ..Default::default() };
+        r.members = vec![
+            member("a", "Max", Mode::Remote, now),
+            member("me", "Sarah", Mode::Listen, now),
+            member("old", "Weg", Mode::Listen, now - MEMBER_TIMEOUT_MS - 1),
+        ];
+        let names: Vec<String> = people(&r).into_iter().map(|(t, _)| t).collect();
+        assert_eq!(names, vec!["Hanna · Gastgeber", "Max · Fernbedienung", "Sarah (du) · hört mit"]);
+        let host = Room { role: "host".into(), uid: "h".into(), host_name: "Hanna".into(), ..Default::default() };
+        let names: Vec<String> = people(&host).into_iter().map(|(t, _)| t).collect();
+        assert_eq!(names, vec!["Hanna (du) · Gastgeber", "Noch niemand dabei"]);
+    }
 
     fn state(playing: bool, position: f64, at: i64) -> Value {
         json!({ "track": {"source": "youtube", "id": "x", "duration": 200.0}, "key": "youtube:x", "index": 0, "playing": playing, "position": position, "at": at, "seq": 1 })

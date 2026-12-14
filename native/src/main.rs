@@ -438,6 +438,7 @@ impl App {
     }
 
     pub fn play_list(self: &Arc<Self>, tracks: Vec<Track>, index: usize) {
+        self.refocus_keys();
         // Im Raum als Mitglied: der angeklickte Song kommt in die gemeinsame Warteschlange
         if self.together_member().is_some() {
             if let Some(track) = tracks.get(index).cloned() {

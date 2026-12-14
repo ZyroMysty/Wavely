@@ -108,6 +108,8 @@ export global Nav {
     callback more-menu(length, length);
     // Taste im Fenster: Name, Strg, Umschalt → behandelt?
     callback key(string, bool, bool) -> bool;
+    // Hochzählen = Tastenkürzel bekommen den Fokus zurück (z. B. nach dem Suchen)
+    in-out property <int> keys-focus;
     callback open-playlist(string);
     callback new-playlist();
 }
@@ -549,7 +551,7 @@ component YouTubeView inherits Rectangle {
                 width: 320px;
                 text <=> YouTube.query;
                 placeholder: Nav.view == "spotify" ? "Auf Spotify suchen" : Nav.view == "soundcloud" ? "Auf SoundCloud suchen" : "Songs, Alben, Playlists suchen";
-                accepted(q) => { YouTube.search(q); }
+                accepted(q) => { YouTube.search(q); Nav.keys-focus += 1; }
             }
             Rectangle { horizontal-stretch: 1; }
             IconButton {
@@ -1117,6 +1119,8 @@ export component AppWindow inherits Window {
         }
     }
     init => { keys.focus(); }
+    property <int> keys-focus: Nav.keys-focus;
+    changed keys-focus => { keys.focus(); }
 
     // Erzwingt ein vollständiges Neuzeichnen (siehe `force_full_repaint` in main.rs): Ein Wechsel
     // macht diese fensterfüllende, unsichtbare Fläche „schmutzig“, also zeichnet Slint das ganze

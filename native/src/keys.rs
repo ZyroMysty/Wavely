@@ -11,7 +11,7 @@ pub const SHORTCUT_LIST: &[(&str, &str)] = &[
     ("Leertaste", "Abspielen / Pause"),
     ("Strg + → / ←", "Nächster / vorheriger Song"),
     ("→ / ←", "5 Sekunden vor / zurück (mit Umschalt: 30 Sekunden)"),
-    ("↑ / ↓", "Lauter / leiser"),
+    ("↑ / ↓ (auch mit Strg)", "Lauter / leiser"),
     ("M · S · R · L", "Stumm · Zufall · Wiederholen · Gefällt mir"),
     ("Strg + L · Q · H", "Liedtext · Warteschlange · Verlauf"),
     ("Strg + ,", "Einstellungen"),
@@ -36,8 +36,9 @@ impl App {
             ("left", true) => self.previous(),
             ("right", false) => self.seek(position + if shift { 30.0 } else { 5.0 }),
             ("left", false) => self.seek((position - if shift { 30.0 } else { 5.0 }).max(0.0)),
-            ("up", false) => self.set_volume((volume + 0.05).min(1.0)),
-            ("down", false) => self.set_volume((volume - 0.05).max(0.0)),
+            // Lauter/leiser: mit und ohne Strg (Strg + ↑/↓ passt zu Strg + ←/→ für die Songs)
+            ("up", _) => self.set_volume((volume + 0.05).min(1.0)),
+            ("down", _) => self.set_volume((volume - 0.05).max(0.0)),
             ("l", true) => self.toggle_panel("lyrics"),
             ("q", true) => self.toggle_panel("queue"),
             ("h", true) => self.toggle_panel("history"),
@@ -59,6 +60,15 @@ impl App {
             self.sync_player();
         }
         true
+    }
+
+    /// Tastenkürzel bekommen den Fokus zurück (z. B. nach dem Suchen oder Abspielen aus der Liste),
+    /// damit Pfeiltasten nicht im Suchfeld hängen bleiben
+    pub fn refocus_keys(self: &Arc<Self>) {
+        self.ui(|ui| {
+            let nav = ui.global::<Nav>();
+            nav.set_keys_focus(nav.get_keys_focus().wrapping_add(1));
+        });
     }
 
     /// Systemweite Kürzel nach der Einstellung an- oder abschalten
