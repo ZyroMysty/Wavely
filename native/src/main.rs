@@ -5,6 +5,7 @@ mod account;
 mod admin_errors;
 mod challenges;
 mod audio;
+mod auto_playlists;
 mod covers;
 mod dedupe;
 mod dragdrop;
@@ -185,6 +186,8 @@ pub struct App {
     pub home: home::HomeState,
     /// Punkte für neu entdeckte Songs (siehe points.rs)
     pub points: points::Points,
+    /// Automatische Playlists (siehe auto_playlists.rs)
+    pub auto: auto_playlists::AutoState,
 }
 
 /// Gerade gehörter Song: nur zusammenhängend gehörte Zeit zählt (wie stats.svelte.js)
@@ -1239,6 +1242,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let points = points::Points::load(&store);
     let home = home::HomeState::load(&store);
+    let auto = auto_playlists::AutoState::load(&store);
     let app = Arc::new(App {
         ui: ui.as_weak(),
         rt: rt.handle().clone(),
@@ -1314,6 +1318,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         story: Default::default(),
         points,
         home,
+        auto,
     });
     *app_slot.lock().unwrap() = Some(app.clone());
     errorlog::start(&app);
@@ -1503,6 +1508,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let a = app.clone();
     n.on_open_playlist(move |id| a.open(nav::PageKind::Playlist(id.to_string())));
     let a = app.clone();
+    n.on_open_auto(move |id| {
+        if let Some(auto) = auto_playlists::find(&id) {
+            a.open(nav::PageKind::Auto(auto.id));
+        }
+    });
+    let a = app.clone();
     n.on_new_playlist(move || {
         a.dialog_tracks.lock().unwrap().clear();
         a.ask_playlist_name(None);
@@ -1544,6 +1555,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     pg.on_eq_band(move |band, db| a.set_eq_band(band as usize, db));
 
     app.playlists_changed_local();
+    app.auto_sidebar();
+    app.auto_check(false);
     app.apply_sound();
     app.apply_global_shortcuts();
     app.local_scan();
@@ -1948,6 +1961,12 @@ fn run_test_steps(app: Arc<App>, steps: String) {
                 let id = app.playlists.lock().unwrap().list.get(nums[0]).map(|p| p.id.clone());
                 if let Some(id) = id {
                     app.open(nav::PageKind::Playlist(id));
+                }
+            }
+            // auto=top-month: automatische Playlist öffnen
+            "auto" => {
+                if let Some(auto) = auto_playlists::find(arg) {
+                    app.open(nav::PageKind::Auto(auto.id));
                 }
             }
             "playlists" => {
