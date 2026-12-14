@@ -90,10 +90,30 @@ impl App {
 
     pub fn open_track_menu(self: &Arc<Self>, context: MenuContext, x: f32, y: f32) {
         *self.menu.lock().unwrap() = Some(context);
-        self.show_menu_page("main", x, y);
+        self.show_menu_page("main", x, y, -1.0);
     }
 
-    fn show_menu_page(self: &Arc<Self>, page: &str, x: f32, y: f32) {
+    /// Knopf „Zu Playlist hinzufügen“ in der Player-Leiste: gleich die Playlist-Auswahl des
+    /// Track-Menüs für den laufenden Song, am Knopf (`top` = dessen Oberkante, geht nach oben auf)
+    pub fn open_playlist_menu(self: &Arc<Self>, x: f32, y: f32, top: f32) {
+        let Some(track) = self.state.lock().unwrap().current().cloned() else { return };
+        *self.menu.lock().unwrap() = Some(MenuContext { track, queue_index: None, playlist: None });
+        self.show_menu_page("wavely", x, y, top);
+    }
+
+    /// Wavely-Playlists für die Auswahl: (ID, Name, Song ist schon drin)
+    pub fn playlist_choices(&self, track: &Track) -> Vec<(String, String, bool)> {
+        self.playlists
+            .lock()
+            .unwrap()
+            .list
+            .iter()
+            .map(|p| (p.id.clone(), p.name.clone(), p.items.iter().any(|i| crate::dedupe::same_entry(&i.track, track))))
+            .collect()
+    }
+
+    /// `x` < 0: an derselben Stelle wie bisher (Untermenü)
+    fn show_menu_page(self: &Arc<Self>, page: &str, x: f32, y: f32, top: f32) {
         let Some(context) = self.menu.lock().unwrap().clone() else { return };
         let track = &context.track;
         let mut items = Vec::new();
@@ -111,8 +131,9 @@ impl App {
             }
             "wavely" => {
                 items.push(item("new-playlist", "Neue Playlist…", icon::PLUS, false, false));
-                for (i, p) in self.playlists.lock().unwrap().list.iter().enumerate() {
-                    items.push(item(&format!("add:{}", p.id), &p.name, icon::PLAYLIST_ADD, i == 0, false));
+                // Haken: Song ist schon in der Playlist
+                for (i, (id, name, has)) in self.playlist_choices(track).into_iter().enumerate() {
+                    items.push(item(&format!("add:{id}"), &name, if has { icon::CHECK } else { icon::PLAYLIST_ADD }, i == 0, false));
                 }
             }
             _ => {
@@ -174,6 +195,7 @@ impl App {
             if x >= 0.0 {
                 m.set_x(x);
                 m.set_y(y);
+                m.set_top(top);
             }
             m.set_open(true);
         });
@@ -355,7 +377,7 @@ impl App {
         let Some(context) = self.menu.lock().unwrap().clone() else { return };
         if id == "wavely" || id == "youtube" || id == "friends" {
             // Untermenü an gleicher Stelle
-            self.show_menu_page(id, -1.0, -1.0);
+            self.show_menu_page(id, -1.0, -1.0, -1.0);
             return;
         }
         self.close_menu();

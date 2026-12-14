@@ -1517,6 +1517,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let a = app.clone();
     ui.global::<Nav>().on_device_menu(move |x, y| a.open_device_menu(x, y));
     let a = app.clone();
+    p.on_playlist_menu(move |x, y, top| a.open_playlist_menu(x, y, top));
+    let a = app.clone();
     p.on_toggle_like(move || {
         let track = a.state.lock().unwrap().current().cloned();
         if let Some(track) = track {
@@ -1730,6 +1732,9 @@ fn run_test_steps(app: Arc<App>, steps: String) {
                 }
             }
             "pick" => app.menu_pick(arg),
+            // Playlist-Knopf im Mini-Player (Menü ist modal: danach laufen keine Schritte mehr, bis es zu ist)
+            #[cfg(windows)]
+            "mini-playlist" => app.mini_playlist_menu(),
             // Bild der Oberfläche speichern (geht auch, wenn das Fenster außerhalb des Bildschirms liegt)
             "shot" => {
                 if let Some(ui) = app.ui.upgrade() {
