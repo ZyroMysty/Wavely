@@ -25,6 +25,8 @@ pub enum PageKind {
     ErrorReports,
     /// Tagesmix der Startseite (Index, siehe home.rs)
     HomeMix(usize),
+    /// Automatische Playlist (ID aus `auto_playlists::ALL`)
+    Auto(&'static str),
     /// Noch nicht nachgebaute Ansicht
     Placeholder(&'static str),
 }
@@ -93,6 +95,20 @@ impl App {
                 let nav = ui.global::<Nav>();
                 nav.set_current_playlist(id.into());
                 nav.set_view("playlist".into());
+            });
+            self.forget_scroll();
+            self.render();
+            return;
+        }
+        // Automatische Playlists ebenso (Eintrag in der Seitenleiste)
+        if let PageKind::Auto(id) = &page {
+            *self.view.lock().unwrap() = "auto".into();
+            let id = id.to_string();
+            self.stacks.lock().unwrap().insert("auto".into(), vec![page]);
+            self.ui(move |ui| {
+                let nav = ui.global::<Nav>();
+                nav.set_current_auto(id.into());
+                nav.set_view("auto".into());
             });
             self.forget_scroll();
             self.render();
@@ -213,6 +229,10 @@ impl App {
             }
             PageKind::HomeMix(index) => {
                 let data = crate::home::mix_page(self, index);
+                self.set_page(data, back, false);
+            }
+            PageKind::Auto(id) => {
+                let data = crate::auto_playlists::page(self, id);
                 self.set_page(data, back, false);
             }
             PageKind::Offline => {
@@ -378,6 +398,11 @@ impl App {
             self.page_action("errors-reload");
             return;
         }
+        if matches!(page, PageKind::Auto(_)) {
+            // Automatische Playlist: aus der Hörstatistik neu zusammenstellen
+            self.auto_check(true);
+            return;
+        }
         if matches!(page, PageKind::Local) {
             // Lokale Musik: Ordner neu einlesen
             self.page_action("local-refresh");
@@ -457,6 +482,7 @@ impl App {
             || self.recap_action(action)
             || self.home_action(action)
             || self.points_action(action)
+            || self.auto_action(action)
         {
             return;
         }

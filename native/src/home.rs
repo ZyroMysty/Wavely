@@ -49,13 +49,19 @@ pub const MOODS: &[(&str, &str, &[&str], &[&str])] = &[
 ];
 
 /// Abschnitte der Startseite, die man abschalten kann
-const SECTIONS: &[(&str, &str)] = &[("continue", "Weiterhören"), ("mixes", "Tagesmixe"), ("releases", "Neu von deinen Künstlern")];
+const SECTIONS: &[(&str, &str)] = &[
+    ("continue", "Weiterhören"),
+    ("mixes", "Tagesmixe"),
+    ("releases", "Neu von deinen Künstlern"),
+    ("auto", "Automatische Playlists"),
+];
 
 fn section_on(s: &store::Settings, id: &str) -> bool {
     match id {
         "continue" => s.home_continue,
         "mixes" => s.home_mixes,
         "releases" => s.home_releases,
+        "auto" => s.home_auto,
         _ => false,
     }
 }
@@ -827,6 +833,7 @@ impl App {
                 "continue" => s.home_continue = !s.home_continue,
                 "mixes" => s.home_mixes = !s.home_mixes,
                 "releases" => s.home_releases = !s.home_releases,
+                "auto" => s.home_auto = !s.home_auto,
                 _ => return false,
             }
             false
@@ -836,6 +843,9 @@ impl App {
         self.save_settings();
         self.open_home_menu(moods);
         self.settings_changed();
+        if id == "home-section:auto" {
+            self.auto_toggled();
+        }
         refresh_home(self);
         true
     }

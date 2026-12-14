@@ -73,6 +73,8 @@ pub struct Settings {
     pub home_continue: bool,
     pub home_mixes: bool,
     pub home_releases: bool,
+    /// Automatische Playlists (Startseite und Seitenleiste, siehe auto_playlists.rs)
+    pub home_auto: bool,
     /// Startseite: gewählte Stimmungs-Knöpfe (siehe `home::MOODS`)
     pub home_moods: Vec<String>,
     /// Freunde sehen, was ich gerade höre
@@ -107,6 +109,7 @@ impl Default for Settings {
             home_continue: true,
             home_mixes: true,
             home_releases: true,
+            home_auto: true,
             home_moods: crate::home::MOODS.iter().map(|m| m.0.to_string()).collect(),
             friends_share: true,
             friends_invisible: false,

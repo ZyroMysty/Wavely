@@ -114,6 +114,8 @@ pub fn home_page(app: &Arc<App>) -> PageData {
     }
     // Tagesmixe und „Neu von deinen Künstlern“ (gespeichert, im Hintergrund erneuert)
     crate::home::more_sections(app, &mut p);
+    // Automatische Playlists (Top 50, Entdeckt diese Woche, Lange nicht gehört)
+    crate::auto_playlists::home_section(app, &mut p);
 
     // Letzte 30 Tage: Top-Künstler (Mix) und Top-Songs
     let since = crate::store::now_ms().saturating_sub(30 * 24 * 60 * 60 * 1000);

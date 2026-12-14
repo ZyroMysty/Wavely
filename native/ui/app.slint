@@ -89,6 +89,11 @@ export global Nav {
     in property <[NavItem]> playlists;
     in property <[int]> playlist-counts;
     in property <string> current-playlist;
+    // Automatische Playlists (id, Name, Symbol), ihre Songanzahl und die geöffnete
+    in property <[NavItem]> auto-playlists;
+    in property <[int]> auto-counts;
+    in property <string> current-auto;
+    callback open-auto(string);
     callback select(string);
     callback toggle-panel(string);
     in property <bool> sleep-active;
@@ -383,6 +388,57 @@ component Sidebar inherits Rectangle {
                     }
                 }
             }
+        }
+
+        // Automatische Playlists (auto_playlists.rs): nur lesen, keine Ablageziele
+        if !Nav.collapsed && Nav.auto-playlists.length > 0: VerticalLayout {
+            spacing: 2px;
+            Text {
+                x: 10px;
+                height: 24px;
+                text: "AUTOMATISCH";
+                font-size: 12px;
+                font-weight: 600;
+                letter-spacing: 0.7px;
+                color: Theme.text-dim;
+                vertical-alignment: center;
+            }
+            for auto[i] in Nav.auto-playlists: Rectangle {
+                height: 34px;
+                border-radius: 8px;
+                property <bool> active: Nav.view == "auto" && Nav.current-auto == auto.id;
+                background: active ? Theme.accent-soft : atouch.has-hover ? Theme.hover : Theme.hover.with-alpha(0);
+                animate background { duration: Theme.fast; }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    Icon {
+                        y: (parent.height - self.height) / 2;
+                        path: auto.icon;
+                        size: 16px;
+                        color: active ? Theme.accent : Theme.text-dim;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: auto.label;
+                        color: active ? Theme.accent : Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: Nav.auto-counts[i];
+                        color: Theme.text-dim;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+                atouch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Nav.open-auto(auto.id); }
+                }
+            }
+            Rectangle { height: 8px; }
         }
 
         if !Nav.collapsed: VerticalLayout {

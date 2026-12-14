@@ -195,6 +195,7 @@ pub fn list_info(page: &PageKind) -> Option<ListInfo> {
     let (key, own) = match page {
         PageKind::Playlist(id) => (format!("wavely:{id}"), true),
         PageKind::Local => ("local".to_string(), false),
+        PageKind::Auto(id) => (format!("auto:{id}"), false),
         PageKind::Yt(YtPage::Collection { kind, id, .. }) if kind != "album" => (format!("youtube:{id}"), false),
         PageKind::Sp(SpPage::Collection { kind, id, .. }) if kind != "album" => (format!("spotify:{id}"), false),
         PageKind::Sc(ScPage::Collection { id, .. }) => (format!("soundcloud:{id}"), false),
@@ -242,6 +243,11 @@ impl App {
                 let modified = std::fs::metadata(path).ok()?.modified().ok()?;
                 modified.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as u64)
             }),
+            // Automatische Playlists: zuletzt gehört bzw. entdeckt
+            PageKind::Auto(id) => {
+                let added = crate::auto_playlists::added_of(self, id);
+                Box::new(move |_, t| added.get(&crate::wavely::key_of(t)).copied())
+            }
             _ => Box::new(|_, _| None),
         };
         let new_order = order(&list, mode, &*added_of);
