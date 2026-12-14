@@ -167,6 +167,8 @@ impl Account {
             .await?;
         let id_token = value["idToken"].as_str().unwrap_or("").to_string();
         *self.token.lock().await = Some((id_token.clone(), Instant::now()));
+        // Gemeinsame Playlists: eigene löschen, aus fremden austreten
+        crate::shared::delete_cloud_data(self, &session.uid).await;
         // Freunde: Code, Aktivität, Freundschaften und Nachrichten
         crate::friends::delete_cloud_data(self, &session.uid).await;
         // Punktestand für Freunde
@@ -344,6 +346,28 @@ impl Account {
             .collect())
     }
 
+    /// Alle Dokumente einer Sammlung mit ID (auch mehr als 300, seitenweise)
+    pub async fn list_docs_named(&self, path: &str) -> Result<Vec<(String, Value)>, String> {
+        let mut out = Vec::new();
+        let mut page_token: Option<String> = None;
+        loop {
+            let mut url = format!("{}?pageSize=300", Self::docs_url(path));
+            if let Some(t) = &page_token {
+                url.push_str(&format!("&pageToken={t}"));
+            }
+            let value = self.get(&url).await?;
+            for doc in value["documents"].as_array().cloned().unwrap_or_default() {
+                let id = doc["name"].as_str().unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
+                out.push((id, from_fields(&doc["fields"])));
+            }
+            match value["nextPageToken"].as_str() {
+                Some(t) => page_token = Some(t.to_string()),
+                None => break,
+            }
+        }
+        Ok(out)
+    }
+
     pub async fn delete_doc(&self, path: &str) -> Result<(), String> {
         let token = self.id_token().await?;
         self.http.delete(Self::docs_url(path)).bearer_auth(token).send().await.map_err(err)?;
@@ -511,7 +535,8 @@ impl Account {
     pub async fn push_playlists(&self, uid: &str, list: &[Playlist], deleted: &[String]) -> Result<(), String> {
         let mut writes = Vec::new();
         for p in list {
-            if self.known.lock().unwrap().get(&p.id) == Some(&p.updated_at) {
+            // Gemeinsame Playlists liegen unter sharedPlaylists/ (shared.rs)
+            if p.shared.is_some() || self.known.lock().unwrap().get(&p.id) == Some(&p.updated_at) {
                 continue;
             }
             // Pfade lokaler Dateien bleiben auf dem PC
@@ -536,6 +561,11 @@ impl Account {
             self.known.lock().unwrap().insert(id.clone(), now);
         }
         self.commit(writes).await
+    }
+
+    /// Stand einer Playlist vergessen (wird beim nächsten Abgleich hochgeladen)
+    pub fn forget_playlist(&self, id: &str) {
+        self.known.lock().unwrap().remove(id);
     }
 
     pub async fn commit(&self, writes: Vec<Value>) -> Result<(), String> {
@@ -755,6 +785,7 @@ impl App {
                 };
                 app.settings_changed();
                 app.friends_tick().await;
+                app.shared_sync(None).await;
                 tokio::time::sleep(Duration::from_secs(60)).await;
             }
         });
@@ -875,6 +906,7 @@ impl App {
     pub fn account_logout(self: &Arc<Self>) {
         self.sync_generation.fetch_add(1, Ordering::SeqCst);
         self.friends_logout();
+        self.shared_logout();
         self.points.reset_cloud();
         self.account.logout();
         *self.sync_status.lock().unwrap() = String::new();
@@ -892,6 +924,7 @@ impl App {
             match app.account.delete_account(&password).await {
                 Ok(()) => {
                     app.friends.reset();
+                    app.shared_logout();
                     *app.sync_status.lock().unwrap() = String::new();
                     app.toast("Konto und Cloud-Daten gelöscht", false);
                 }

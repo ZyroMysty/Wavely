@@ -91,9 +91,10 @@ fn playlist_art(p: &crate::playlists::Playlist) -> Option<String> {
 
 pub fn playlist_card(p: &crate::playlists::Playlist) -> CardData {
     let n = p.items.len();
+    let kind = if p.shared.is_some() { "Gemeinsam" } else { "Wavely" };
     CardData {
         title: p.name.clone(),
-        subtitle: format!("Wavely · {n} {}", if n == 1 { "Song" } else { "Songs" }),
+        subtitle: format!("{kind} · {n} {}", if n == 1 { "Song" } else { "Songs" }),
         art: playlist_art(p),
         round: false,
         target: Target::Playlist(p.id.clone()),
@@ -248,21 +249,58 @@ pub fn playlist_page(app: &Arc<App>, id: &str) -> PageData {
     if hidden > 0 {
         count += &format!(" · {hidden} doppelt ausgeblendet");
     }
-    p.hero("Wavely-Playlist", &playlist.name, &count, playlist_art(playlist), false);
-    p.buttons(&[
-        ("play", "Abspielen", icon::PLAY),
-        ("shuffle", "Zufall", icon::SHUFFLE),
-        ("rename-playlist", "Umbenennen", icon::EDIT),
-        ("delete-playlist", "Löschen", icon::TRASH),
-    ]);
+    let me = playlists.me.uid.clone();
+    let shared = playlist.shared.clone();
+    let label = if shared.is_some() { "Gemeinsame Playlist" } else { "Wavely-Playlist" };
+    p.hero(label, &playlist.name, &count, playlist_art(playlist), false);
+    match &shared {
+        Some(s) if !s.is_owner(&me) => p.buttons(&[
+            ("play", "Abspielen", icon::PLAY),
+            ("shuffle", "Zufall", icon::SHUFFLE),
+            ("delete-playlist", "Verlassen", icon::LOGOUT),
+        ]),
+        _ => p.buttons(&[
+            ("play", "Abspielen", icon::PLAY),
+            ("shuffle", "Zufall", icon::SHUFFLE),
+            ("rename-playlist", "Umbenennen", icon::EDIT),
+            ("delete-playlist", "Löschen", icon::TRASH),
+        ]),
+    }
+    if let Some(s) = &shared {
+        crate::shared::page_controls(app, &mut p, playlist, s, &me);
+        // Wer welchen Song hinzugefügt hat (in der Spalte „Album“)
+        for item in &playlist.items {
+            let text = crate::shared::added_by_text(item, &me);
+            if !text.is_empty() {
+                p.notes.insert(key_of(&item.track), text);
+            }
+        }
+    } else if let Some(row) = crate::shared::invite_row(app, id) {
+        p.rows.push(row);
+    }
     if n == 0 {
         p.message("Noch leer – zieh Songs hierher oder füge sie über das Menü (Rechtsklick) hinzu.");
     } else if let Some(row) = crate::friends::share_row(app, id) {
         p.rows.push(row);
     }
     p.tracks(tracks);
+    if let Some(s) = &shared {
+        crate::shared::page_members(&mut p, playlist, s, &me);
+    }
     p.spacer();
     p
+}
+
+/// Einträge der Seitenleiste: Playlists (gemeinsame mit Symbol) und ihre Song-Anzahl
+pub fn nav_items(playlists: &crate::playlists::Playlists) -> (Vec<NavItem>, Vec<i32>) {
+    playlists
+        .list
+        .iter()
+        .map(|p| {
+            let icon = if p.shared.is_some() { icon::GROUP } else { "" };
+            (NavItem { id: p.id.clone().into(), label: p.name.clone().into(), icon: icon.into() }, p.items.len() as i32)
+        })
+        .unzip()
 }
 
 impl App {
@@ -283,6 +321,8 @@ impl App {
     /// Playlists geändert: speichern, anzeigen und ins Wavely-Konto laden
     pub fn playlists_changed(self: &Arc<Self>) {
         self.playlists_changed_local();
+        // Gemeinsame Playlists: Änderungen einzeln hochladen
+        self.shared_flush();
         let Some(session) = self.account.logged_in() else { return };
         let app = self.clone();
         self.rt.spawn(async move {
@@ -302,11 +342,7 @@ impl App {
         let (items, counts): (Vec<NavItem>, Vec<i32>) = {
             let playlists = self.playlists.lock().unwrap();
             playlists.save(&self.store);
-            playlists
-                .list
-                .iter()
-                .map(|p| (NavItem { id: p.id.clone().into(), label: p.name.clone().into(), icon: Default::default() }, p.items.len() as i32))
-                .unzip()
+            nav_items(&playlists)
         };
         self.ui(move |ui| {
             let nav = ui.global::<Nav>();
@@ -362,6 +398,10 @@ impl App {
     }
 
     pub fn playlist_delete(self: &Arc<Self>, id: &str) {
+        // Gemeinsame: Besitzer löscht für alle, Mitglieder verlassen sie
+        if self.shared_delete(id) {
+            return;
+        }
         self.playlists.lock().unwrap().delete(id);
         self.playlists_changed();
         self.toast("Playlist gelöscht", false);
@@ -369,7 +409,10 @@ impl App {
     }
 
     pub fn playlist_remove_item(self: &Arc<Self>, id: &str, index: usize) {
-        self.playlists.lock().unwrap().remove_item(id, index);
+        if !self.playlists.lock().unwrap().remove_item(id, index) {
+            self.toast("Hier darfst du nur deine eigenen Songs entfernen.", true);
+            return;
+        }
         self.playlists_changed();
         let pid = id.to_string();
         self.refresh_if_showing(|p| matches!(p, PageKind::Playlist(x) if *x == pid));
@@ -414,6 +457,7 @@ impl App {
             Some(target) if target == "together" => self.together_join(value),
             Some(target) if target == "together-remote" => self.together_join_as(value, crate::together::Mode::Remote),
             Some(target) if target == "friend-add" => self.friend_add(value),
+            Some(target) if target.starts_with("shared-") => self.shared_confirmed(&target),
             Some(target) if target == "youtube-new" => {
                 let tracks = std::mem::take(&mut *self.dialog_tracks.lock().unwrap());
                 let app = self.clone();

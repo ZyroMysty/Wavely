@@ -61,6 +61,10 @@ impl App {
                 if source == "page" {
                     let (Some(gap), Some((t, index))) = (gap, self.page_track(from)) else { return };
                     let index = entry(&t).unwrap_or(index);
+                    if !self.playlists.lock().unwrap().can_edit(&id) {
+                        self.toast("Die Reihenfolge dieser gemeinsamen Playlist kann nur der Besitzer ändern.", true);
+                        return;
+                    }
                     let moved = self.playlists.lock().unwrap().move_item(&id, index, gap);
                     if moved {
                         self.playlists_changed();

@@ -119,7 +119,7 @@ service cloud.firestore {
         && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
       allow update: if false;
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['kind', 'from', 'fromName', 'to', 'toName', 'at', 'track', 'playlist', 'room'])
+        && request.resource.data.keys().hasOnly(['kind', 'from', 'fromName', 'to', 'toName', 'at', 'track', 'playlist', 'room', 'shared'])
         && request.resource.data.from == request.auth.uid
         && request.resource.data.to is string
         && request.resource.data.to != request.auth.uid
@@ -129,11 +129,13 @@ service cloud.firestore {
         && (!('playlist' in request.resource.data)
             || (request.resource.data.playlist.tracks is list && request.resource.data.playlist.tracks.size() <= 300))
         && (!('room' in request.resource.data) || (request.resource.data.room is string && request.resource.data.room.size() == 6))
+        && (!('shared' in request.resource.data)
+            || (request.resource.data.shared is map && request.resource.data.shared.id is string))
         && !hasBlocked(request.resource.data.to, request.auth.uid)
         && ((request.resource.data.kind == 'request'
               && id == 'req_' + request.auth.uid + '_' + request.resource.data.to
               && !areFriends(request.auth.uid, request.resource.data.to))
-            || (request.resource.data.kind in ['song', 'playlist', 'invite']
+            || (request.resource.data.kind in ['song', 'playlist', 'invite', 'shared']
               && !id.matches('req_.*')
               && areFriends(request.auth.uid, request.resource.data.to)));
     }
@@ -150,6 +152,94 @@ service cloud.firestore {
       allow delete: if signedIn() && request.auth.uid == uid;
     }
     // Blockierte Personen liegen unter users/{uid}/blocks/{uid} (Regel „Eigene Daten“ oben)
+
+    // --- Gemeinsame Playlists ----------------------------------------------------------
+    // sharedPlaylists/{id}: Name, Besitzer (owner), Mitglieder (members, UIDs, mit Besitzer),
+    // Namen (names), Eingeladene (invited), Rechte (mode: 'add' = nur hinzufügen, 'edit' = alles),
+    // Änderungszähler (rev). Songs einzeln unter items/{id}.
+    // Lesen: Mitglieder und Eingeladene. Name, Rechte und Mitglieder ändern: nur der Besitzer.
+    // Mitglieder dürfen nur: Einladung annehmen (sich selbst eintragen), ablehnen, austreten
+    // und den Zähler um 1 erhöhen.
+    function sharedPlaylist(id) {
+      return get(/databases/$(database)/documents/sharedPlaylists/$(id)).data;
+    }
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+    function uidList(v) {
+      return v is list && v.size() <= 20;
+    }
+    function validSharedPlaylist(d) {
+      return d.keys().hasOnly(['owner', 'name', 'members', 'names', 'invited', 'mode', 'rev', 'createdAt'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 200
+        && uidList(d.members) && d.owner in d.members
+        && uidList(d.invited)
+        && d.members.size() + d.invited.size() <= 21
+        && d.names is map
+        && d.mode in ['add', 'edit']
+        && d.rev is int;
+    }
+    match /sharedPlaylists/{id} {
+      allow read: if signedIn()
+        && (request.auth.uid in resource.data.members || request.auth.uid in resource.data.invited);
+      allow create: if signedIn()
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.members == [request.auth.uid]
+        && validSharedPlaylist(request.resource.data);
+      allow delete: if signedIn() && resource.data.owner == request.auth.uid;
+      allow update: if signedIn() && (
+        // Besitzer: alles außer dem Besitzer selbst
+        (resource.data.owner == request.auth.uid
+          && request.resource.data.owner == resource.data.owner
+          && validSharedPlaylist(request.resource.data))
+        // Einladung annehmen: nur sich selbst eintragen (und den eigenen Namen)
+        || (request.auth.uid in resource.data.invited
+          && !(request.auth.uid in resource.data.members)
+          && changed().hasOnly(['members', 'names', 'invited'])
+          && request.resource.data.members.toSet() == resource.data.members.toSet().union([request.auth.uid].toSet())
+          && request.resource.data.members.size() == resource.data.members.size() + 1
+          && request.resource.data.invited.toSet() == resource.data.invited.toSet().difference([request.auth.uid].toSet())
+          && request.resource.data.names.diff(resource.data.names).affectedKeys().hasOnly([request.auth.uid])
+          && shortName(request.resource.data.names[request.auth.uid]))
+        // Einladung ablehnen
+        || (request.auth.uid in resource.data.invited
+          && changed().hasOnly(['invited'])
+          && request.resource.data.invited.toSet() == resource.data.invited.toSet().difference([request.auth.uid].toSet()))
+        // Austreten (nicht der Besitzer)
+        || (request.auth.uid in resource.data.members
+          && request.auth.uid != resource.data.owner
+          && changed().hasOnly(['members'])
+          && request.resource.data.members.toSet() == resource.data.members.toSet().difference([request.auth.uid].toSet()))
+        // Songs geändert: Zähler um genau 1 erhöhen
+        || (request.auth.uid in resource.data.members
+          && changed().hasOnly(['rev'])
+          && request.resource.data.rev == resource.data.rev + 1));
+
+      // Songs: lesen und hinzufügen alle Mitglieder (nur unter eigenem Namen).
+      // Verschieben (nur „pos“): Besitzer, oder alle bei „alles bearbeiten“.
+      // Entfernen: Besitzer, alle bei „alles bearbeiten“, sonst nur eigene Songs.
+      match /items/{item} {
+        allow read: if signedIn() && request.auth.uid in sharedPlaylist(id).members;
+        allow create: if signedIn()
+          && request.auth.uid in sharedPlaylist(id).members
+          && request.resource.data.keys().hasOnly(['track', 'addedBy', 'addedByName', 'addedAt', 'pos'])
+          && request.resource.data.addedBy == request.auth.uid
+          && shortName(request.resource.data.addedByName)
+          && request.resource.data.track is map
+          && request.resource.data.addedAt is int
+          && request.resource.data.pos is number;
+        allow update: if signedIn()
+          && request.auth.uid in sharedPlaylist(id).members
+          && (sharedPlaylist(id).owner == request.auth.uid || sharedPlaylist(id).mode == 'edit')
+          && changed().hasOnly(['pos'])
+          && request.resource.data.pos is number;
+        allow delete: if signedIn()
+          && request.auth.uid in sharedPlaylist(id).members
+          && (sharedPlaylist(id).owner == request.auth.uid
+              || sharedPlaylist(id).mode == 'edit'
+              || resource.data.addedBy == request.auth.uid);
+      }
+    }
 
     // --- Punkte ---------------------------------------------------------------------------
     // Die Buchungen selbst liegen unter users/{uid}/points/{id} (Regel „Eigene Daten“ oben).

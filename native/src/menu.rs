@@ -163,7 +163,8 @@ impl App {
                 if context.queue_index.is_some() {
                     items.push(item("remove-queue", "Aus der Warteschlange entfernen", icon::CLOSE, true, false));
                 }
-                if context.playlist.is_some() {
+                let removable = context.playlist.as_ref().is_some_and(|(pid, index)| self.playlists.lock().unwrap().can_remove(pid, *index));
+                if removable {
                     items.push(item("remove-playlist", "Aus dieser Playlist entfernen", icon::TRASH, true, false));
                 }
             }
