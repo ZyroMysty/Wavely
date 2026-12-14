@@ -16,6 +16,8 @@
 //! - Höchstens `DAILY_NEW_SONGS` Songs am Tag (gegen Ausnutzen, z. B. Playlists im
 //!   30-Sekunden-Takt durchschalten). Darüber hinaus gehörte Songs gelten trotzdem als bekannt.
 //!
+//! Bonuspunkte aus Wochen-Challenges (Grund `challenge_<vorlage>`): siehe challenges.rs.
+//!
 //! Start: Keine Punkte rückwirkend. Alles, was schon in der Hörstatistik steht, gilt als
 //! bekannt. Rückwirkend wäre unfair (manche haben Jahre an Verlauf, das Tageslimit ließe sich
 //! nicht anwenden) und die Rangliste startet so für alle bei null.
@@ -57,14 +59,17 @@ pub const MIN_SECONDS: f64 = 30.0;
 pub const MIN_LENGTH: f64 = 30.0;
 /// Höchstens so viele neue Songs am Tag bringen Punkte
 pub const DAILY_NEW_SONGS: usize = 100;
-/// Höchstwert je Woche (für die Firestore-Regeln: Plausibilität)
-pub const MAX_WEEK: i64 = DAILY_NEW_SONGS as i64 * NEW_SONG_POINTS * 7;
+/// Höchstwert je Woche (für die Firestore-Regeln: Plausibilität): neue Songs plus Bonus aus
+/// den Wochen-Challenges (7000 + 500, siehe firestore.rules)
+pub const MAX_WEEK: i64 = DAILY_NEW_SONGS as i64 * NEW_SONG_POINTS * 7 + crate::challenges::MAX_BONUS_WEEK;
+/// Höchstwert je Monat: 31 Tage neue Songs plus Bonus aus bis zu 6 angebrochenen Wochen (31000 + 3000)
+pub const MAX_MONTH: i64 = 31 * DAILY_NEW_SONGS as i64 * NEW_SONG_POINTS + 6 * crate::challenges::MAX_BONUS_WEEK;
 /// Hinweis am Eintrag „Startseite“ so lange zeigen
 const FLASH_MS: u64 = 4_000;
 /// Punkte der Freunde höchstens so oft neu holen
 const FRIENDS_FETCH_MS: u64 = 120_000;
 
-const DAY: i64 = 86_400_000;
+pub(crate) const DAY: i64 = 86_400_000;
 
 // --- Buchungsliste ------------------------------------------------------------------
 
@@ -293,6 +298,9 @@ fn song_ref(track: &Track) -> String {
 pub struct Known {
     entries: HashSet<String>,
     by_title: HashMap<String, Vec<SongKey>>,
+    /// Wiedergaben je Hauptkünstler vor Beginn der Woche `artists_week` (Wochen-Challenges)
+    artists: HashMap<String, usize>,
+    artists_week: i64,
 }
 
 impl Known {
@@ -310,6 +318,28 @@ impl Known {
         if !key.title.is_empty() {
             self.by_title.entry(key.title.clone()).or_default().push(key);
         }
+    }
+
+    /// Hörstatistik (mit Zeiten) einlesen; Künstler werden nur bis zum Beginn der Woche gezählt
+    pub fn from_plays(plays: &[crate::story_stats::Play], now: u64, offset: i64) -> Self {
+        let (since, week) = week_start(now, offset);
+        let mut known = Self { artists_week: week, ..Default::default() };
+        for p in plays {
+            let track = p.track();
+            known.add(&track);
+            if p.t < since {
+                if let Some(a) = SongKey::of(&track).main_artist().filter(|a| !a.is_empty()) {
+                    *known.artists.entry(a.to_string()).or_default() += 1;
+                }
+            }
+        }
+        known
+    }
+
+    /// Künstler vor dieser Woche kaum gehört (höchstens `challenges::RARE_MAX_PLAYS`-mal)?
+    pub fn rare_artist(&self, track: &Track) -> bool {
+        let key = SongKey::of(track);
+        key.main_artist().filter(|a| !a.is_empty()).is_some_and(|a| self.artists.get(a).copied().unwrap_or(0) <= crate::challenges::RARE_MAX_PLAYS)
     }
 
     pub fn contains(&self, track: &Track) -> bool {
@@ -403,6 +433,8 @@ pub struct Points {
     pub friends: Mutex<HashMap<String, Score>>,
     friends_fetched: AtomicU64,
     flash_token: AtomicU64,
+    /// Wochen-Challenges (challenges.json). Sperren immer nach `ledger`.
+    pub challenges: Mutex<crate::challenges::Week>,
     /// Nur Testmodus: nichts in die Cloud
     demo: AtomicBool,
 }
@@ -415,7 +447,8 @@ impl Points {
             ledger.started_at = now_ms();
             store.write("points.json", &ledger);
         }
-        Self { ledger: Mutex::new(ledger), ..Default::default() }
+        let challenges = store.read("challenges.json");
+        Self { ledger: Mutex::new(ledger), challenges: Mutex::new(challenges), ..Default::default() }
     }
 
     /// Nach neuen Einträgen anderer Geräte in der Hörstatistik: bekannte Songs neu aufbauen
@@ -492,6 +525,52 @@ pub fn home_section(app: &Arc<App>, p: &mut PageData) {
     } else {
         p.text(hint);
     }
+    challenges_section(app, p);
+}
+
+/// Wochen-Challenges unter „Deine Punkte“: je Challenge eine Zeile mit Fortschrittsbalken
+fn challenges_section(app: &Arc<App>, p: &mut PageData) {
+    let (now, offset) = (now_ms(), crate::host::local_offset_ms());
+    let status = {
+        let ledger = app.points.ledger.lock().unwrap();
+        let mut week = app.points.challenges.lock().unwrap();
+        if week.ensure(now, offset, app.challenge_friends()) {
+            app.store.write("challenges.json", &*week);
+        }
+        week.status(&ledger, now, offset)
+    };
+    if status.is_empty() {
+        return;
+    }
+    let (week_since, _) = week_start(now, offset);
+    let days_left = ((week_since + 7 * DAY as u64).saturating_sub(now) as i64 + DAY - 1) / DAY;
+    let open = status.iter().filter(|s| !s.done).count();
+    p.text(if open == 0 {
+        "Wochen-Challenges: alle geschafft! Nächsten Montag gibt es neue.".to_string()
+    } else if days_left <= 1 {
+        "Wochen-Challenges · Bonuspunkte noch bis heute Abend".to_string()
+    } else {
+        format!("Wochen-Challenges · Bonuspunkte noch {days_left} Tage")
+    });
+    for s in status {
+        let t = s.template;
+        let subtext = if s.done {
+            format!("Geschafft · +{} Punkte", t.bonus)
+        } else if t.target == 1 {
+            format!("Noch offen · +{} Punkte", t.bonus)
+        } else {
+            format!("{} von {} · +{} Punkte", s.count, t.target, t.bonus)
+        };
+        p.rows.push(RowData {
+            kind: "setting",
+            label: "progress".into(),
+            text: t.title.into(),
+            subtext,
+            number: s.done as i32,
+            values: vec![s.count as f32 / t.target.max(1) as f32],
+            ..Default::default()
+        });
+    }
 }
 
 fn plural(n: i64, one: &str, many: &str) -> String {
@@ -559,21 +638,39 @@ impl App {
         // Hörstatistik lesen kann bei langem Verlauf etwas dauern: nicht im UI-Thread
         self.rt.spawn_blocking(move || {
             let device = app.account.logged_in().map(|s| s.device).unwrap_or_default();
-            let result = {
+            let (now, offset) = (now_ms(), crate::host::local_offset_ms());
+            let (result, rare) = {
                 let mut known = app.points.known.lock().unwrap();
-                if known.is_none() {
-                    let plays: Vec<Track> = app.store.load_plays(0).iter().map(|v| crate::story_stats::Play::from_value(v).track()).collect();
-                    *known = Some(Known::from_tracks(&plays));
+                // Neu bauen, wenn noch nicht da oder eine neue Woche angefangen hat (Künstler-Zählung)
+                if known.as_ref().is_none_or(|k| k.artists_week != week_start(now, offset).1) {
+                    let plays: Vec<crate::story_stats::Play> = app.store.load_plays(0).iter().map(crate::story_stats::Play::from_value).collect();
+                    *known = Some(Known::from_plays(&plays, now, offset));
                 }
+                let known = known.as_mut().expect("eben gebaut");
+                let rare = known.rare_artist(&track);
                 let mut ledger = app.points.ledger.lock().unwrap();
-                let result = check_song(&mut ledger, known.as_mut().expect("eben gebaut"), &track, now_ms(), crate::host::local_offset_ms(), &device);
+                let result = check_song(&mut ledger, known, &track, now, offset, &device);
                 if matches!(result, Check::Award(_)) {
                     app.store.write("points.json", &*ledger);
                 }
-                result
+                (result, rare)
             };
+            // Wochen-Challenges: nur echte Ereignisse (gleiche Schwelle wie für Punkte)
+            use crate::challenges::Kind;
+            let mut events = vec![(Kind::Days, local_day(now, offset).to_string())];
+            if let Some(id) = song_id(&track) {
+                if rare {
+                    events.push((Kind::RareArtists, id.clone()));
+                }
+                if app.together_with_others() {
+                    events.push((Kind::Together, id));
+                }
+            }
+            let completed = app.challenge_events(&events);
             if let Check::Award(points) = result {
-                app.points_flash(points);
+                if !completed {
+                    app.points_flash(points);
+                }
                 let a = app.clone();
                 let _ = slint::invoke_from_event_loop(move || a.refresh_if_showing(|p| matches!(p, crate::nav::PageKind::Home)));
             }
@@ -598,6 +695,72 @@ impl App {
                 });
             }
         });
+    }
+
+    /// Ereignisse für die Wochen-Challenges zählen und geschaffte gutschreiben.
+    /// `true`, wenn dabei eine Challenge geschafft wurde (Hinweis ist dann schon gezeigt).
+    pub fn challenge_events(self: &Arc<Self>, events: &[(crate::challenges::Kind, String)]) -> bool {
+        if !self.points_on() {
+            return false;
+        }
+        let (now, offset) = (now_ms(), crate::host::local_offset_ms());
+        let friends = self.challenge_friends();
+        let changed = {
+            let mut week = self.points.challenges.lock().unwrap();
+            let mut changed = week.ensure(now, offset, friends);
+            for (kind, key) in events {
+                changed |= week.record(*kind, key);
+            }
+            if changed {
+                self.store.write("challenges.json", &*week);
+            }
+            changed
+        };
+        if changed {
+            let a = self.clone();
+            let _ = slint::invoke_from_event_loop(move || a.refresh_if_showing(|p| matches!(p, crate::nav::PageKind::Home)));
+        }
+        self.challenges_check()
+    }
+
+    /// Freundes-Challenges möglich (Konto und Freunde an)?
+    fn challenge_friends(&self) -> bool {
+        self.account.logged_in().is_some() && self.settings.lock().unwrap().module_on("friends")
+    }
+
+    /// Geschaffte Challenges gutschreiben (auch nach dem Abgleich: neue Songs anderer Geräte zählen mit)
+    pub fn challenges_check(self: &Arc<Self>) -> bool {
+        if !self.points_on() {
+            return false;
+        }
+        let device = self.account.logged_in().map(|s| s.device).unwrap_or_default();
+        let (now, offset) = (now_ms(), crate::host::local_offset_ms());
+        let done = {
+            let mut ledger = self.points.ledger.lock().unwrap();
+            let mut week = self.points.challenges.lock().unwrap();
+            if week.ensure(now, offset, self.challenge_friends()) {
+                self.store.write("challenges.json", &*week);
+            }
+            let done = week.complete(&mut ledger, now, offset, &device);
+            if !done.is_empty() {
+                self.store.write("points.json", &*ledger);
+            }
+            done
+        };
+        let Some(first) = done.first() else { return false };
+        let bonus: i64 = done.iter().map(|t| t.bonus).sum();
+        self.points_flash(bonus);
+        let text = if done.len() == 1 {
+            format!("Challenge geschafft: {} · +{} Punkte", first.title, first.bonus)
+        } else {
+            format!("{} Challenges geschafft · +{bonus} Punkte", done.len())
+        };
+        let a = self.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            a.toast(&text, false);
+            a.refresh_if_showing(|p| matches!(p, crate::nav::PageKind::Home));
+        });
+        true
     }
 
     /// Knöpfe mit „points:…“
@@ -667,6 +830,8 @@ impl App {
             if changed {
                 let a = self.clone();
                 let _ = slint::invoke_from_event_loop(move || a.refresh_if_showing(|p| matches!(p, crate::nav::PageKind::Home | crate::nav::PageKind::Friends)));
+                // Neue Songs anderer Geräte zählen für „Entdecke … neue Songs“ mit
+                self.challenges_check();
             }
         }
         // 3. Stand für Freunde (nur wenn sich etwas geändert hat)
@@ -677,7 +842,7 @@ impl App {
                 "name": session.name.chars().take(60).collect::<String>(),
                 "week": summary.week.clamp(0, MAX_WEEK),
                 "weekKey": summary.week_key,
-                "month": summary.month.clamp(0, 31 * DAILY_NEW_SONGS as i64 * NEW_SONG_POINTS),
+                "month": summary.month.clamp(0, MAX_MONTH),
                 "monthKey": summary.month_key,
                 "total": summary.total.max(0),
                 "at": now_ms(),
@@ -763,7 +928,18 @@ pub fn demo(app: &Arc<App>) {
     friends.insert("tom".to_string(), Score { name: "Tom".into(), week: 300, week_key: week_key - 7, total: 900 });
     *app.points.friends.lock().unwrap() = friends;
     app.points.friends_fetched.store(now + 3_600_000, Ordering::SeqCst);
-    app.points_flash(NEW_SONG_POINTS);
+    // Wochen-Challenges: „Neue Songs“ 9 von 20 (aus den Buchungen oben), „Zusammen hören“
+    // 1 von 3, „Kaum gehörte Künstler“ wird gleich geschafft (Bonus, Hinweis „+50“)
+    {
+        use crate::challenges::{Kind, Week};
+        let mut week = app.points.challenges.lock().unwrap();
+        *week = Week { week_key, chosen: vec!["discover".into(), "rare_artists".into(), "together".into()], ..Default::default() };
+        for i in 0..4 {
+            week.record(Kind::RareArtists, &format!("ns_rare{i}"));
+        }
+        week.record(Kind::Together, "ns_demo1");
+    }
+    app.challenge_events(&[(crate::challenges::Kind::RareArtists, "ns_rare4".into())]);
 }
 
 #[cfg(test)]
@@ -914,6 +1090,23 @@ mod tests {
         let back: Ledger = serde_json::from_value(json).unwrap();
         assert_eq!(back.started_at, 5);
         assert_eq!(back.unsynced().len(), 1);
+    }
+
+    #[test]
+    fn rare_artists_count_only_plays_before_this_week() {
+        let (week, _) = week_start(NOW, 0);
+        let play = |t: u64, title: &str, artist: &str| crate::story_stats::Play::from_value(&json!({ "t": t, "s": 200, "src": "youtube", "id": title, "title": title, "artist": artist, "d": 200.0 }));
+        let mut plays: Vec<_> = (0..3).map(|i| play(week - 1000 - i, &format!("Hit {i}"), "Oft")).collect();
+        plays.extend((0..2).map(|i| play(week - 1000 - i, &format!("Song {i}"), "Selten")));
+        // Diese Woche schon oft gehört: zählt nicht gegen „kaum gehört“
+        plays.extend((0..5).map(|i| play(week + 1000 + i, &format!("Neu {i}"), "Neu entdeckt")));
+        let known = Known::from_plays(&plays, NOW, 0);
+        assert!(!known.rare_artist(&song("youtube", "x", "Noch ein Hit", "Oft", 200.0)));
+        assert!(known.rare_artist(&song("youtube", "y", "Noch ein Song", "Selten", 200.0)));
+        assert!(known.rare_artist(&song("youtube", "z", "Neu 9", "Neu entdeckt", 200.0)));
+        assert!(known.rare_artist(&song("youtube", "w", "Ganz neu", "Unbekannt", 200.0)));
+        assert!(!known.rare_artist(&song("youtube", "v", "Ohne Künstler", "", 200.0)));
+        assert!(known.contains(&song("youtube", "Neu 1", "Neu 1", "Neu entdeckt", 200.0)), "alle Wiedergaben gelten als bekannt");
     }
 
     #[test]

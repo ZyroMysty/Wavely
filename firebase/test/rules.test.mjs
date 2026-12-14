@@ -100,7 +100,10 @@ await t('punkte: eigenen Stand schreiben', assertSucceeds(setDoc(doc(A, 'scores/
 await t('punkte: fremden Stand schreiben verboten', assertFails(setDoc(doc(B, 'scores/alice'), score)));
 await t('punkte: unbekanntes Feld verboten', assertFails(setDoc(doc(A, 'scores/alice'), { ...score, bonus: 1 })));
 await t('punkte: negative Punkte verboten', assertFails(setDoc(doc(A, 'scores/alice'), { ...score, week: -5 })));
-await t('punkte: unmögliche Woche verboten', assertFails(setDoc(doc(A, 'scores/alice'), { ...score, week: 7001, month: 7001, total: 9000 })));
+await t('punkte: unmögliche Woche verboten', assertFails(setDoc(doc(A, 'scores/alice'), { ...score, week: 7501, month: 7501, total: 9000 })));
+await t('punkte: volle Woche mit Challenge-Bonus', assertSucceeds(setDoc(doc(A, 'scores/alice'), { ...score, week: 7500, month: 7500, total: 9000 })));
+await t('punkte: voller Monat mit Challenge-Bonus', assertSucceeds(setDoc(doc(A, 'scores/alice'), { ...score, week: 7500, month: 34000, total: 40000 })));
+await t('punkte: unmöglicher Monat verboten', assertFails(setDoc(doc(A, 'scores/alice'), { ...score, week: 7500, month: 34001, total: 40000 })));
 await t('punkte: Woche größer als gesamt verboten', assertFails(setDoc(doc(A, 'scores/alice'), { ...score, total: 100 })));
 await t('punkte: Kommazahl verboten', assertFails(setDoc(doc(A, 'scores/alice'), { ...score, week: 1.5 })));
 await t('punkte: Freund liest', assertSucceeds(getDoc(doc(B, 'scores/alice'))));

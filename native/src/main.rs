@@ -3,6 +3,7 @@
 
 mod account;
 mod admin_errors;
+mod challenges;
 mod audio;
 mod covers;
 mod dedupe;
