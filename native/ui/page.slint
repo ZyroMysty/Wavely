@@ -61,9 +61,18 @@ export component TrackLine inherits Rectangle {
     property <length> press-x;
     property <length> press-y;
     property <bool> dragging;
+    // Auch über dem Play- und dem Menü-Knopf: Die liegen über der Zeile und nehmen ihr den Hover weg
+    property <bool> hovered: touch.has-hover || play-touch.has-hover || more.has-hover;
+    // Kurz nach einem Klick auf den Play-Knopf: Ein Doppelklick soll den Song nicht zweimal starten
+    property <bool> just-played;
+    Timer {
+        running: root.just-played;
+        interval: 500ms;
+        triggered => { root.just-played = false; }
+    }
     height: 56px;
     border-radius: 8px;
-    background: touch.has-hover && !Drag.active ? Theme.surface-2 : Theme.surface-2.with-alpha(0);
+    background: root.hovered && !Drag.active ? Theme.surface-2 : Theme.surface-2.with-alpha(0);
     animate background { duration: Theme.fast; }
     touch := TouchArea {
         mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.default;
@@ -106,7 +115,7 @@ export component TrackLine inherits Rectangle {
         spacing: 14px;
         Rectangle {
             width: 24px;
-            if !touch.has-hover: Text {
+            if !root.hovered: Text {
                 width: parent.width;
                 height: parent.height;
                 text: root.number;
@@ -115,17 +124,26 @@ export component TrackLine inherits Rectangle {
                 vertical-alignment: center;
                 font-size: 13px;
             }
-            if touch.has-hover: Rectangle {
-                Icon {
-                    x: parent.width - self.width;
-                    path: Icons.play;
-                    size: 18px;
-                    color: Theme.text;
-                }
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
+            if root.hovered: Icon {
+                x: parent.width - self.width;
+                path: Icons.play;
+                size: 18px;
+                color: play-touch.has-hover ? Theme.accent : Theme.text;
+            }
+            // Immer da (nicht nur beim Hover), vom Zeilenanfang bis zum Cover
+            play-touch := TouchArea {
+                x: -12px;
+                width: parent.width + 26px;
+                mouse-cursor: pointer;
+                clicked => {
+                    if (!root.just-played) {
+                        root.just-played = true;
                         root.play();
+                    }
+                }
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                        root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                     }
                 }
             }
@@ -193,9 +211,9 @@ export component TrackLine inherits Rectangle {
             vertical-alignment: center;
             font-size: 13px;
         }
-        IconButton {
+        more := IconButton {
             y: (parent.height - self.height) / 2;
-            opacity: touch.has-hover || self.has-hover ? 1 : 0;
+            opacity: root.hovered ? 1 : 0;
             icon: "M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z";
             icon-size: 18px;
             clicked => {
