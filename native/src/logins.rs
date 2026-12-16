@@ -147,7 +147,7 @@ impl App {
                         if ok {
                             // Erneuerte Anmeldung auch an yt-dlp geben (Premium, Ab-18-Songs) –
                             // sonst bekommt es bis zum nächsten Start die alten Cookies (Ticket #128)
-                            a.apply_quality();
+                            a.apply_quality_now().await;
                         }
                         finish(ok);
                     });

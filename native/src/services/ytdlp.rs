@@ -30,6 +30,45 @@ const LOGIN_NEEDED: &str = "Ab 18 – dafür bei YouTube Music anmelden (Einstel
 /// YouTube nimmt die übergebene Anmeldung nicht an (abgelaufen oder inzwischen erneuert): yt-dlp
 /// fragt dann ohne Anmeldung und meldet wieder „Sign in to confirm your age“ (Ticket #128)
 const LOGIN_REJECTED: &str = "Anmeldung abgelaufen – YouTube hat die Anmeldung für den Ab-18-Song nicht angenommen";
+/// Anmeldung ist gültig, aber im Google-Konto fehlt der Altersnachweis (in der EU Pflicht)
+const AGE_UNVERIFIED: &str = "Altersnachweis fehlt – YouTube verlangt ihn für Ab-18-Songs im Google-Konto";
+/// Länger wird nicht auf die Freischaltung einer Stream-Adresse gewartet
+const MAX_STREAM_WAIT: Duration = Duration::from_secs(15);
+/// So lange wird die Anmeldung nach einem vergeblichen Auffrischen nicht noch einmal aufgefrischt
+const REFRESH_RETRY: Duration = Duration::from_secs(10 * 60);
+
+/// Frischt die YouTube-Anmeldung auf (unsichtbarer Browser) und meldet, ob es geklappt hat
+pub type RefreshLogin = Box<dyn Fn() -> tokio::sync::oneshot::Receiver<bool> + Send + Sync>;
+
+/// Womit yt-dlp aufgerufen wird
+#[derive(Clone, Copy, PartialEq)]
+enum Login<'a> {
+    None,
+    /// 256 kbit mit YouTube Premium
+    Premium,
+    /// Ab-18-Song: Anmeldung + Deno (JavaScript-Umgebung)
+    Age(&'a std::path::Path),
+}
+
+/// Eigene Kopie der Cookie-Datei für einen Aufruf: yt-dlp schreibt die Datei am Ende zurück. Nimmt
+/// YouTube die Anmeldung nicht an, stünde sie danach nicht mehr drin – auch für alle weiteren Songs.
+struct CookieCopy(PathBuf);
+
+impl CookieCopy {
+    fn new(original: &std::path::Path) -> Result<Self, String> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = original.with_file_name(format!("cookies-{}-{n}.tmp", std::process::id()));
+        std::fs::copy(original, &path).map_err(err)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for CookieCopy {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
 
 /// Gewünschte Audioqualität (Einstellungen → Wiedergabe / Offline)
 #[derive(Clone, Copy, PartialEq, Default, serde::Deserialize)]
@@ -74,6 +113,10 @@ pub struct YtDlp {
     premium_failed: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
     /// Deno nur einmal gleichzeitig laden
     deno_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+    /// Anmeldung auffrischen (setzt die App nach dem Start)
+    refresh_login: std::sync::Arc<std::sync::Mutex<Option<RefreshLogin>>>,
+    /// Zeitpunkt, an dem das Auffrischen zuletzt nichts gebracht hat
+    refresh_failed: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
 }
 
 pub struct AudioInfo {
@@ -91,6 +134,8 @@ struct Format {
     filesize_approx: Option<u64>,
     /// „https“ für direkte Dateien; „m3u8_native“ & Co. kann der Player nicht stückweise laden
     protocol: Option<String>,
+    /// Unix-Zeit, ab der YouTube die Adresse freigibt (TV-Client: ein paar Sekunden später, vorher 403)
+    available_at: Option<f64>,
     #[serde(default)]
     http_headers: std::collections::HashMap<String, String>,
 }
@@ -115,7 +160,7 @@ impl YtDlp {
             std::fs::copy(&bundled, &path)
                 .map_err(|e| format!("yt-dlp nicht gefunden ({}): {e}", bundled.display()))?;
         }
-        Ok(Self { path, quality: Default::default(), premium_failed: Default::default(), deno_lock: Default::default() })
+        Ok(Self { path, quality: Default::default(), premium_failed: Default::default(), deno_lock: Default::default(), refresh_login: Default::default(), refresh_failed: Default::default() })
     }
 
     pub fn set_quality(&self, stream: Quality, download: Quality, cookies: Option<PathBuf>) {
@@ -137,20 +182,38 @@ impl YtDlp {
         *self.premium_failed.lock().unwrap() = Some(std::time::Instant::now());
     }
 
-    /// Formatauswahl (+ Cookies bei „Premium“) für einen Aufruf. Ohne `premium` wird „Premium“
-    /// zu „Hoch“ ohne Cookies – das klappt auch, wenn YouTube die angemeldete Abfrage verweigert.
-    fn quality_args(&self, download: bool, youtube: bool, premium: bool) -> Vec<String> {
-        let settings = self.quality.lock().unwrap();
-        let mut quality = if download { settings.download } else { settings.stream };
-        if quality == Quality::Premium && !premium {
+    /// Wird beim Start gesetzt: So frischt die App die Anmeldung auf
+    pub fn on_refresh_login(&self, refresh: RefreshLogin) {
+        *self.refresh_login.lock().unwrap() = Some(refresh);
+    }
+
+    /// Formatauswahl und Anmeldung für einen Aufruf. Ohne `Login::Premium` wird „Premium“ zu „Hoch“ –
+    /// das klappt auch, wenn YouTube die angemeldete Abfrage verweigert.
+    /// Die Cookie-Kopie muss bis zum Ende des Aufrufs leben.
+    fn login_args(&self, download: bool, youtube: bool, login: Login) -> Result<(Vec<String>, Option<CookieCopy>), String> {
+        let (mut quality, cookies) = {
+            let settings = self.quality.lock().unwrap();
+            (if download { settings.download } else { settings.stream }, settings.cookies.clone())
+        };
+        if quality == Quality::Premium && login != Login::Premium {
             quality = Quality::High;
         }
         let mut args = vec!["-f".to_string(), quality.format(youtube).to_string()];
-        if let (Quality::Premium, true, Some(cookies)) = (quality, youtube, &settings.cookies) {
+        let copy = match (login, cookies) {
+            (Login::None, _) | (_, None) => None,
+            (_, Some(cookies)) => Some(CookieCopy::new(&cookies)?),
+        };
+        if let Some(copy) = &copy {
             args.push("--cookies".into());
-            args.push(cookies.to_string_lossy().into_owned());
+            args.push(copy.0.to_string_lossy().into_owned());
         }
-        args
+        if let Login::Age(deno) = login {
+            // Ausführliche Ausgabe: Nur dort steht, warum YouTube den Song nicht freigibt (login_problem)
+            args.extend(["--js-runtimes".into(), format!("deno:{}", deno.display()), "-v".into()]);
+        } else {
+            args.push("--no-warnings".into());
+        }
+        Ok((args, copy))
     }
 
     fn command(&self) -> Command {
@@ -195,30 +258,33 @@ impl YtDlp {
     pub async fn download_url(&self, url: &str, name: &str, dir: &std::path::Path) -> Result<PathBuf, String> {
         let youtube = url.contains("youtube.com");
         if self.wants_premium(true, youtube) {
-            match self.try_download(url, name, dir, true, &[]).await {
+            match self.try_download(url, name, dir, Login::Premium).await {
                 Ok(path) => return Ok(path),
                 Err(_) => self.mark_premium_failed(),
             }
         }
-        match self.try_download(url, name, dir, false, &[]).await {
+        match self.try_download(url, name, dir, Login::None).await {
             Err(e) if youtube && age_restricted(&e) => {
-                let args = self.age_args().await?;
-                login_accepted(self.try_download(url, name, dir, false, &args).await)
+                let deno = self.age_ready().await?;
+                match self.try_download(url, name, dir, Login::Age(&deno)).await {
+                    Err(e) if e == LOGIN_REJECTED && self.refresh_login().await => {
+                        self.after_refresh(self.try_download(url, name, dir, Login::Age(&deno)).await)
+                    }
+                    result => result,
+                }
             }
             result => result,
         }
     }
 
-    async fn try_download(&self, url: &str, name: &str, dir: &std::path::Path, premium: bool, extra: &[String]) -> Result<PathBuf, String> {
+    async fn try_download(&self, url: &str, name: &str, dir: &std::path::Path, login: Login<'_>) -> Result<PathBuf, String> {
         let template = dir.join(format!("{name}.%(ext)s"));
-        let youtube = url.contains("youtube.com");
+        let (args, _cookies) = self.login_args(true, url.contains("youtube.com"), login)?;
         let output = self
             .command()
-            .args(self.quality_args(true, youtube, premium))
-            .args(extra)
+            .args(args)
             .args([
                 "--no-playlist",
-                "--no-warnings",
                 "--no-progress",
                 "-q",
                 "--print",
@@ -238,9 +304,7 @@ impl YtDlp {
         match path {
             Some(path) if output.status.success() && path.exists() => Ok(path),
             _ => {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                let message = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("Download fehlgeschlagen");
-                Err(format!("yt-dlp: {message}"))
+                Err(failure(&String::from_utf8_lossy(&output.stderr), login, "Download fehlgeschlagen"))
             }
         }
     }
@@ -249,20 +313,25 @@ impl YtDlp {
     /// angemeldete Abfrage oder liefert nur Segment-Streams), geht es ohne Anmeldung weiter.
     pub async fn audio(&self, video_id: &str) -> Result<AudioInfo, String> {
         if self.wants_premium(false, true) {
-            match self.try_audio(video_id, true, &[], STREAM_CLIENTS_DEFAULT).await {
+            match self.try_audio(video_id, Login::Premium, STREAM_CLIENTS_DEFAULT).await {
                 Ok(info) => return Ok(info),
                 Err(_) => self.mark_premium_failed(),
             }
         }
-        match self.try_audio(video_id, false, &[], STREAM_CLIENTS).await {
+        match self.try_audio(video_id, Login::None, STREAM_CLIENTS).await {
             Err(e) if age_restricted(&e) => {
-                let args = self.age_args().await?;
-                login_accepted(self.try_audio(video_id, false, &args, STREAM_CLIENTS_DEFAULT).await)
+                let deno = self.age_ready().await?;
+                match self.try_audio(video_id, Login::Age(&deno), STREAM_CLIENTS_DEFAULT).await {
+                    Err(e) if e == LOGIN_REJECTED && self.refresh_login().await => {
+                        self.after_refresh(self.try_audio(video_id, Login::Age(&deno), STREAM_CLIENTS_DEFAULT).await)
+                    }
+                    result => result,
+                }
             }
             // Gesperrt oder gelöscht: Andere Clients ändern daran nichts
             Err(e) if unavailable(&e) => Err(e),
             // Die beiden Clients liefern nichts Brauchbares: yt-dlp selbst wählen lassen
-            Err(e) => self.try_audio(video_id, false, &[], STREAM_CLIENTS_DEFAULT).await.map_err(|_| e),
+            Err(e) => self.try_audio(video_id, Login::None, STREAM_CLIENTS_DEFAULT).await.map_err(|_| e),
             result => result,
         }
     }
@@ -272,19 +341,36 @@ impl YtDlp {
         self.quality.lock().unwrap().cookies = None;
     }
 
-    /// Zusätzliche Argumente für Ab-18-Songs: Anmeldung + JavaScript-Umgebung
-    async fn age_args(&self) -> Result<Vec<String>, String> {
-        let cookies = self.quality.lock().unwrap().cookies.clone();
-        let Some(cookies) = cookies.filter(|c| c.exists()) else {
+    /// Ab-18-Songs brauchen Anmeldung und JavaScript-Umgebung: gibt den Pfad zu Deno zurück
+    async fn age_ready(&self) -> Result<PathBuf, String> {
+        if !self.quality.lock().unwrap().cookies.as_ref().is_some_and(|c| c.exists()) {
             return Err(LOGIN_NEEDED.into());
+        }
+        self.ensure_deno().await.map_err(|e| format!("Ab 18 – Hilfsprogramm konnte nicht geladen werden: {e}"))
+    }
+
+    /// YouTube hat die Anmeldung abgelehnt (meist inzwischen im Browser erneuert): auffrischen
+    async fn refresh_login(&self) -> bool {
+        if self.refresh_failed.lock().unwrap().is_some_and(|t| t.elapsed() < REFRESH_RETRY) {
+            return false;
+        }
+        let done = self.refresh_login.lock().unwrap().as_ref().map(|refresh| refresh());
+        let ok = match done {
+            Some(done) => done.await.unwrap_or(false),
+            None => false,
         };
-        let deno = self.ensure_deno().await.map_err(|e| format!("Ab 18 – Hilfsprogramm konnte nicht geladen werden: {e}"))?;
-        Ok(vec![
-            "--cookies".into(),
-            cookies.to_string_lossy().into_owned(),
-            "--js-runtimes".into(),
-            format!("deno:{}", deno.display()),
-        ])
+        if !ok {
+            *self.refresh_failed.lock().unwrap() = Some(std::time::Instant::now());
+        }
+        ok
+    }
+
+    /// Auch die frische Anmeldung abgelehnt: eine Weile nicht bei jedem Song neu auffrischen
+    fn after_refresh<T>(&self, result: Result<T, String>) -> Result<T, String> {
+        if result.as_ref().is_err_and(|e| e == LOGIN_REJECTED) {
+            *self.refresh_failed.lock().unwrap() = Some(std::time::Instant::now());
+        }
+        result
     }
 
     /// Deno neben yt-dlp, beim ersten Bedarf von GitHub geladen (Prüfsumme wird kontrolliert)
@@ -302,16 +388,15 @@ impl YtDlp {
         result.map(|_| path)
     }
 
-    async fn try_audio(&self, video_id: &str, premium: bool, extra: &[String], clients: &str) -> Result<AudioInfo, String> {
+    async fn try_audio(&self, video_id: &str, login: Login<'_>, clients: &str) -> Result<AudioInfo, String> {
+        let (args, _cookies) = self.login_args(false, true, login)?;
         let output = self
             .command()
-            .args(self.quality_args(false, true, premium))
-            .args(extra)
+            .args(args)
             .args(["--extractor-args", clients])
             .args([
                 "-J",
                 "--no-playlist",
-                "--no-warnings",
                 &format!("https://music.youtube.com/watch?v={video_id}"),
             ])
             .stdout(Stdio::piped())
@@ -321,14 +406,15 @@ impl YtDlp {
             .map_err(err)?;
 
         if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let message = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("unbekannter Fehler");
-            return Err(format!("yt-dlp: {message}"));
+            return Err(failure(&String::from_utf8_lossy(&output.stderr), login, "unbekannter Fehler"));
         }
 
         let format: Format = serde_json::from_slice(&output.stdout).map_err(err)?;
         if !format.protocol.as_deref().is_none_or(|p| p.starts_with("http")) {
             return Err("yt-dlp: nur Segment-Stream verfügbar".into());
+        }
+        if let Some(wait) = format.available_at.and_then(|at| stream_wait(at, SystemTime::now())) {
+            tokio::time::sleep(wait).await;
         }
         let mime = match format.ext.as_deref() {
             Some("m4a") | Some("mp4") => "audio/mp4",
@@ -349,12 +435,36 @@ fn age_restricted(message: &str) -> bool {
     m.contains("confirm your age") || m.contains("age-restricted") || m.contains("inappropriate for some users")
 }
 
-/// Ergebnis des Versuchs mit Anmeldung: Will YouTube trotzdem eine Altersbestätigung, hat es die
-/// Anmeldung nicht angenommen – dann verständlich melden statt des yt-dlp-Textes
-fn login_accepted<T>(result: Result<T, String>) -> Result<T, String> {
-    match result {
-        Err(e) if age_restricted(&e) => Err(LOGIN_REJECTED.into()),
-        result => result,
+/// Wie lange noch warten, bis YouTube die Adresse freigibt (eine Sekunde Reserve für ungenaue Uhren)
+fn stream_wait(available_at: f64, now: SystemTime) -> Option<Duration> {
+    let now = now.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs_f64();
+    let wait = available_at + 1.0 - now;
+    (wait > 0.0).then(|| Duration::from_secs_f64(wait.min(MAX_STREAM_WAIT.as_secs_f64())))
+}
+
+/// Fehlermeldung aus der yt-dlp-Ausgabe
+fn failure(stderr: &str, login: Login, fallback: &str) -> String {
+    if matches!(login, Login::Age(_)) {
+        if let Some(problem) = login_problem(stderr) {
+            return problem.into();
+        }
+    }
+    let lines = || stderr.lines().rev().filter(|l| !l.trim().is_empty());
+    // Ausführliche Ausgabe: Nach der Fehlerzeile folgt noch, wo er im Programm passiert ist
+    let message = lines().find(|l| l.starts_with("ERROR:")).or_else(|| lines().next()).unwrap_or(fallback);
+    format!("yt-dlp: {message}")
+}
+
+/// Warum ein Ab-18-Song trotz Anmeldung nicht geht. YouTube meldet in beiden Fällen „Sign in to
+/// confirm your age“ – erst die ausführliche Ausgabe von yt-dlp verrät den Unterschied:
+/// Anmeldung ungültig (auffrischen hilft) oder Altersnachweis im Google-Konto fehlt.
+fn login_problem(stderr: &str) -> Option<&'static str> {
+    if stderr.contains("cookies are no longer valid") || !stderr.contains("Found YouTube account cookies") {
+        Some(LOGIN_REJECTED)
+    } else if stderr.contains("account age-verification") {
+        Some(AGE_UNVERIFIED)
+    } else {
+        None
     }
 }
 
@@ -423,10 +533,51 @@ mod tests {
         assert_eq!(classify(LOGIN_NEEDED), Cause::AgeRestricted);
         assert_eq!(classify(LOGIN_REJECTED), Cause::LoginExpired);
         assert!(readable(LOGIN_NEEDED) && readable(LOGIN_REJECTED));
-        let raw: Result<(), String> = Err("yt-dlp: ERROR: [youtube] qEMYTkqWrcQ: Sign in to confirm your age. This video may be inappropriate for some users.".into());
-        assert_eq!(login_accepted(raw), Err(LOGIN_REJECTED.to_string()));
+        assert_eq!(classify(AGE_UNVERIFIED), Cause::AgeUnverified);
+        assert!(readable(AGE_UNVERIFIED));
         assert!(unavailable("yt-dlp: ERROR: [youtube] x: Video unavailable. This content isn't available."));
         assert!(!unavailable("yt-dlp: ERROR: [youtube] x: Requested format is not available"));
+    }
+
+    /// Abgelehnte Anmeldung und fehlender Altersnachweis haben dieselbe Fehlerzeile
+    #[test]
+    fn age_login_problem() {
+        let error = "ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users.\n  File \"a.py\", line 1, in extract\n";
+        let found = "[debug] [youtube] Found YouTube account cookies\n";
+        let deno = std::path::Path::new("deno.exe");
+        let age = |text: String| failure(&text, Login::Age(deno), "");
+        assert_eq!(age(format!("{found}WARNING: [youtube] The provided YouTube account cookies are no longer valid. They\n{error}")), LOGIN_REJECTED);
+        assert_eq!(age(error.to_string()), LOGIN_REJECTED);
+        assert_eq!(
+            age(format!("{found}[youtube] x: This video is age-restricted and YouTube is requiring account age-verification; some\n{error}")),
+            AGE_UNVERIFIED
+        );
+        assert!(age(format!("{found}ERROR: [youtube] x: Video unavailable\n  File \"a.py\"\n")).ends_with("Video unavailable"));
+        assert!(age_restricted(&failure(error, Login::None, "")));
+    }
+
+    #[test]
+    fn waits_for_release() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        assert_eq!(stream_wait(1005.0, now), Some(Duration::from_secs(6)));
+        assert_eq!(stream_wait(990.0, now), None);
+        assert_eq!(stream_wait(99_999.0, now), Some(MAX_STREAM_WAIT));
+    }
+
+    /// yt-dlp darf nur die Kopie ändern, und die verschwindet danach
+    #[test]
+    fn cookie_copy() {
+        let dir = std::env::temp_dir().join(format!("wavely-test-cookies-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = dir.join("cookies.txt");
+        std::fs::write(&original, "a").unwrap();
+        let copy = CookieCopy::new(&original).unwrap();
+        let path = copy.0.clone();
+        std::fs::write(&path, "b").unwrap();
+        drop(copy);
+        assert!(!path.exists());
+        assert_eq!(std::fs::read_to_string(&original).unwrap(), "a");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Song, bei dem visionos nur m4a hat (Ticket #129): Adresse muss ladbar sein (Netz nötig)
@@ -439,7 +590,7 @@ mod tests {
         let exe = dir.join("yt-dlp.exe");
         let data = PathBuf::from(std::env::var("APPDATA").unwrap()).join("com.wavely.native");
         std::fs::copy(data.join("bin/yt-dlp.exe"), &exe).unwrap();
-        let ytdlp = YtDlp { path: exe, quality: Default::default(), premium_failed: Default::default(), deno_lock: Default::default() };
+        let ytdlp = YtDlp { path: exe, quality: Default::default(), premium_failed: Default::default(), deno_lock: Default::default(), refresh_login: Default::default(), refresh_failed: Default::default() };
         let rt = tokio::runtime::Runtime::new().unwrap();
         for id in ["PMlbB-3uKNM", "dQw4w9WgXcQ"] {
             let info = rt.block_on(ytdlp.audio(id)).unwrap();
@@ -450,6 +601,75 @@ mod tests {
             println!("{id}: {} {} Bytes, erster Abschnitt: {status}", info.mime, info.size);
             assert!(status.is_success());
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// yt-dlp und Deno aus der installierten App in einem eigenen Ordner, Anmeldung frei erfunden
+    fn with_fake_login(name: &str) -> (PathBuf, YtDlp) {
+        let data = PathBuf::from(std::env::var("APPDATA").unwrap()).join("com.wavely.native/bin");
+        let dir = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        for exe in ["yt-dlp.exe", "deno.exe"] {
+            std::fs::copy(data.join(exe), dir.join(exe)).unwrap();
+        }
+        let mut text = String::from("# Netscape HTTP Cookie File\n");
+        for name in ["SAPISID", "__Secure-3PAPISID", "SID", "LOGIN_INFO"] {
+            text.push_str(&format!(".youtube.com\tTRUE\t/\tTRUE\t4102444800\t{name}\terfunden\n"));
+        }
+        let cookies = dir.join("cookies.txt");
+        std::fs::write(&cookies, text).unwrap();
+        let ytdlp = YtDlp {
+            path: dir.join("yt-dlp.exe"),
+            quality: Default::default(),
+            premium_failed: Default::default(),
+            deno_lock: Default::default(),
+            refresh_login: Default::default(),
+            refresh_failed: Default::default(),
+        };
+        ytdlp.set_quality(Quality::High, Quality::High, Some(cookies));
+        (dir, ytdlp)
+    }
+
+    /// Abgelehnte Anmeldung: einmal auffrischen, dann verständlich melden; Cookie-Datei bleibt ganz
+    /// (Netz und Deno in der installierten App nötig): cargo test -- --ignored rejected_login_is_refreshed
+    #[test]
+    #[ignore]
+    fn rejected_login_is_refreshed() {
+        let (dir, ytdlp) = with_fake_login("wavely-test-rejected");
+        let before = std::fs::read_to_string(dir.join("cookies.txt")).unwrap();
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = count.clone();
+        ytdlp.on_refresh_login(Box::new(move || {
+            counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = tx.send(true);
+            rx
+        }));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for _ in 0..2 {
+            assert_eq!(rt.block_on(ytdlp.audio("0NSFaermimM")).err().as_deref(), Some(LOGIN_REJECTED));
+        }
+        assert_eq!(count.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(std::fs::read_to_string(dir.join("cookies.txt")).unwrap(), before);
+        assert!(!std::fs::read_dir(&dir).unwrap().flatten().any(|f| f.path().extension().is_some_and(|e| e == "tmp")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Adressen des TV-Clients (den nimmt yt-dlp mit Anmeldung) gehen erst nach ein paar Sekunden
+    /// (Netz und Deno in der installierten App nötig): cargo test -- --ignored tv_stream_is_released
+    #[test]
+    #[ignore]
+    fn tv_stream_is_released() {
+        let (dir, ytdlp) = with_fake_login("wavely-test-tv");
+        ytdlp.forget_login();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let deno = dir.join("deno.exe");
+        let info = rt.block_on(ytdlp.try_audio("dQw4w9WgXcQ", Login::Age(&deno), "youtube:player_client=tv_samsung")).unwrap();
+        let mut request = reqwest::Client::new().get(&info.url).header("Range", "bytes=0-1023");
+        for (name, value) in &info.headers {
+            request = request.header(name, value);
+        }
+        assert!(rt.block_on(request.send()).unwrap().status().is_success());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -465,7 +685,7 @@ mod tests {
         std::fs::copy(data.join("bin/yt-dlp.exe"), &exe).unwrap();
         let cookies = dir.join("cookies.txt");
         std::fs::copy(data.join("ytm/cookies.txt"), &cookies).unwrap();
-        let ytdlp = YtDlp { path: exe, quality: Default::default(), premium_failed: Default::default(), deno_lock: Default::default() };
+        let ytdlp = YtDlp { path: exe, quality: Default::default(), premium_failed: Default::default(), deno_lock: Default::default(), refresh_login: Default::default(), refresh_failed: Default::default() };
         ytdlp.set_quality(Quality::High, Quality::High, Some(cookies));
         let rt = tokio::runtime::Runtime::new().unwrap();
         let info = rt.block_on(ytdlp.audio("0NSFaermimM"));

@@ -15,6 +15,8 @@ pub enum Cause {
     Unavailable,
     /// Ab 18 – nur mit Anmeldung
     AgeRestricted,
+    /// Ab 18 – angemeldet, aber im Google-Konto fehlt der Altersnachweis
+    AgeUnverified,
     /// Anmeldung abgelaufen
     LoginExpired,
     /// Dienst nicht erreichbar (Serverfehler, Zeitüberschreitung bei bestehendem Internet)
@@ -31,7 +33,7 @@ impl Cause {
 
     /// Hilft „Erneut versuchen“ überhaupt?
     pub fn retryable(self) -> bool {
-        !matches!(self, Cause::Unavailable | Cause::AgeRestricted)
+        !matches!(self, Cause::Unavailable | Cause::AgeRestricted | Cause::AgeUnverified)
     }
 
     /// Kurzer Satz: was ist los und was kann man tun (ohne Technik).
@@ -43,6 +45,7 @@ impl Cause {
             Cause::Refused => format!("{service} blockt gerade – in ein paar Minuten nochmal versuchen."),
             Cause::Unavailable => "Nicht verfügbar – gelöscht, privat oder in deinem Land gesperrt.".into(),
             Cause::AgeRestricted => "Ab 18 – dafür unter Einstellungen → Dienste bei YouTube Music anmelden.".into(),
+            Cause::AgeUnverified => "Ab 18 – bestätige dafür einmal dein Alter in deinem Google-Konto (Song auf youtube.com öffnen).".into(),
             Cause::LoginExpired if service.is_empty() => "Die Anmeldung ist abgelaufen – bitte neu anmelden.".into(),
             Cause::LoginExpired => format!("Die Anmeldung bei {service} ist abgelaufen – bitte neu anmelden."),
             Cause::ServiceDown if service.is_empty() => "Der Dienst ist gerade nicht erreichbar – später nochmal versuchen.".into(),
@@ -58,6 +61,7 @@ impl Cause {
             Cause::Refused => format!("{service} blockt gerade – später nochmal versuchen"),
             Cause::Unavailable => "Nicht verfügbar oder in deinem Land gesperrt".into(),
             Cause::AgeRestricted => "Ab 18 – bei YouTube Music anmelden".into(),
+            Cause::AgeUnverified => "Ab 18 – Alter im Google-Konto bestätigen".into(),
             Cause::LoginExpired => format!("Anmeldung bei {service} abgelaufen"),
             Cause::ServiceDown => format!("{service} nicht erreichbar – später nochmal"),
             Cause::Other => "Konnte nicht geladen werden – nochmal versuchen".into(),
@@ -71,6 +75,7 @@ impl Cause {
             Cause::Refused => "403",
             Cause::Unavailable => "nicht-verfuegbar",
             Cause::AgeRestricted => "ab-18",
+            Cause::AgeUnverified => "altersnachweis",
             Cause::LoginExpired => "anmeldung",
             Cause::ServiceDown => "dienst",
             Cause::Other => "sonstiges",
@@ -84,6 +89,7 @@ impl Cause {
             Cause::Refused => "YouTube verweigert (403)",
             Cause::Unavailable => "Nicht verfügbar / gesperrt",
             Cause::AgeRestricted => "Ab 18",
+            Cause::AgeUnverified => "Altersnachweis fehlt",
             Cause::LoginExpired => "Anmeldung abgelaufen",
             Cause::ServiceDown => "Dienst nicht erreichbar",
             Cause::Other => "Sonstiges",
@@ -95,6 +101,9 @@ impl Cause {
 pub fn classify(detail: &str) -> Cause {
     let m = detail.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| m.contains(w));
+    if has(&["altersnachweis"]) {
+        return Cause::AgeUnverified;
+    }
     if has(&["ab 18", "confirm your age", "age-restricted", "age restricted", "inappropriate for some users"]) {
         return Cause::AgeRestricted;
     }
@@ -269,7 +278,7 @@ impl Problem {
     /// „Ab 18 – bitte anmelden“ ist kein Fehler von Wavely, sondern nur ein Hinweis. Mit
     /// Anmeldung wird daraus „Anmeldung abgelaufen“ und weiter gemeldet.
     pub fn worth_reporting(&self) -> bool {
-        self.cause != Cause::AgeRestricted
+        !matches!(self.cause, Cause::AgeRestricted | Cause::AgeUnverified)
     }
 
     fn report_message(&self) -> String {
@@ -302,6 +311,7 @@ pub fn cause_of_report(message: &str) -> Cause {
                 Cause::Refused,
                 Cause::Unavailable,
                 Cause::AgeRestricted,
+                Cause::AgeUnverified,
                 Cause::LoginExpired,
                 Cause::ServiceDown,
                 Cause::Other,

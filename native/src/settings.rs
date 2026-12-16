@@ -949,8 +949,14 @@ impl App {
         });
     }
 
-    /// Audioqualität an yt-dlp weitergeben
+    /// Audioqualität und Anmeldung an yt-dlp weitergeben
     pub fn apply_quality(self: &Arc<Self>) {
+        let app = self.clone();
+        self.rt.spawn(async move { app.apply_quality_now().await });
+    }
+
+    /// Wie `apply_quality`, aber erst fertig, wenn yt-dlp die neuen Werte hat
+    pub async fn apply_quality_now(&self) {
         let (stream, download) = {
             let s = self.settings.lock().unwrap();
             (s.stream_quality.clone(), s.download_quality.clone())
@@ -958,9 +964,6 @@ impl App {
         let parse = |q: &str| -> crate::services::ytdlp::Quality {
             serde_json::from_value(serde_json::Value::String(q.to_string())).unwrap_or_default()
         };
-        let app = self.clone();
-        self.rt.spawn(async move {
-            let _ = crate::services::ytm::set_audio_quality(&app.ytm, parse(&stream), parse(&download)).await;
-        });
+        let _ = crate::services::ytm::set_audio_quality(&self.ytm, parse(&stream), parse(&download)).await;
     }
 }

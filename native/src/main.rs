@@ -1561,6 +1561,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.apply_global_shortcuts();
     app.local_scan();
     app.apply_quality();
+    // Nimmt YouTube die Anmeldung für einen Ab-18-Song nicht an: im unsichtbaren Browser auffrischen
+    let weak = Arc::downgrade(&app);
+    app.ytm.ytdlp.on_refresh_login(Box::new(move || {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if let Some(app) = weak.upgrade() {
+            let _ = slint::invoke_from_event_loop(move || app.youtube_refresh(move |ok| drop(tx.send(ok))));
+        }
+        rx
+    }));
     app.start_sync();
     app.apply_modules();
     let start_view = {
