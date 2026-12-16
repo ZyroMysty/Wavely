@@ -4,6 +4,11 @@ Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen w
 
 ## Unveröffentlicht
 
+## 1.2.0-test.4 – 2026-12-16
+- Ab-18-Songs: mehrere Fehler behoben; eine abgelaufene YouTube-Anmeldung wird automatisch aufgefrischt, und Wavely sagt dir, wenn in deinem Google-Konto der Altersnachweis fehlt
+- „Zu Playlist hinzufügen“ zeigt jetzt auch deine Playlists von YouTube Music und Spotify – auch für Songs aus anderen Quellen
+- Songs in Listen starten mit einem einfachen Klick auf den Play-Knopf vor dem Titel
+
 ## 1.2.0-test.3 – 2026-12-14
 - Knopf „Zu Playlist hinzufügen“ direkt in der Player-Leiste und im Mini-Player
 - Gemeinsame Playlists: Freunde einladen und zusammen bearbeiten; du legst fest, wer was darf
