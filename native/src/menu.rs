@@ -98,18 +98,17 @@ impl App {
     pub fn open_playlist_menu(self: &Arc<Self>, x: f32, y: f32, top: f32) {
         let Some(track) = self.state.lock().unwrap().current().cloned() else { return };
         *self.menu.lock().unwrap() = Some(MenuContext { track, queue_index: None, playlist: None });
-        self.show_menu_page("wavely", x, y, top);
+        self.show_menu_page("playlists", x, y, top);
     }
 
-    /// Wavely-Playlists für die Auswahl: (ID, Name, Song ist schon drin)
-    pub fn playlist_choices(&self, track: &Track) -> Vec<(String, String, bool)> {
-        self.playlists
-            .lock()
-            .unwrap()
-            .list
-            .iter()
-            .map(|p| (p.id.clone(), p.name.clone(), p.items.iter().any(|i| crate::dedupe::same_entry(&i.track, track))))
-            .collect()
+    /// Neue Einträge in die offene Playlist-Auswahl übernehmen (bleibt an ihrer Stelle)
+    pub fn update_playlist_menu(self: &Arc<Self>) {
+        use slint::Model;
+        let Some(ui) = self.ui.upgrade() else { return };
+        let m = ui.global::<Menu>();
+        if m.get_open() && m.get_items().iter().any(|i| i.id == "new-playlist") {
+            self.show_menu_page("playlists", -1.0, -1.0, -1.0);
+        }
     }
 
     /// `x` < 0: an derselben Stelle wie bisher (Untermenü)
@@ -118,22 +117,27 @@ impl App {
         let track = &context.track;
         let mut items = Vec::new();
         match page {
-            "youtube" => {
-                items.push(item("yt-new", "Neue YouTube-Playlist…", icon::PLUS, false, false));
-                for (i, (id, title)) in self.yt_playlists.lock().unwrap().iter().enumerate() {
-                    items.push(item(&format!("yt-add:{id}"), title, icon::YOUTUBE, i == 0, false));
-                }
-            }
             "friends" => {
                 for f in self.friends.friends.lock().unwrap().iter() {
                     items.push(item(&format!("send-friend:{}", f.uid), &f.name, icon::GROUP, false, false));
                 }
             }
-            "wavely" => {
-                items.push(item("new-playlist", "Neue Playlist…", icon::PLUS, false, false));
-                // Haken: Song ist schon in der Playlist
-                for (i, (id, name, has)) in self.playlist_choices(track).into_iter().enumerate() {
-                    items.push(item(&format!("add:{id}"), &name, if has { icon::CHECK } else { icon::PLAYLIST_ADD }, i == 0, false));
+            "playlists" => {
+                use crate::playlist_menu::Entry;
+                self.refresh_remote_playlists();
+                let entries = self.playlist_entries(track);
+                // Nur ein Dienst: Linie unter „Neue Playlist…“ (sonst trennen die Überschriften)
+                let single = !matches!(entries.first(), Some(Entry::Heading(_)));
+                for (i, entry) in entries.into_iter().enumerate() {
+                    items.push(match entry {
+                        // Überschrift: ohne Kennung und Symbol
+                        Entry::Heading(title) => item("", title, "", i > 0, false),
+                        Entry::New(id) => item(id, "Neue Playlist…", icon::PLUS, false, false),
+                        // Haken: Song ist schon in der Playlist
+                        Entry::Playlist { id, name, has } => {
+                            item(&id, &name, if has { icon::CHECK } else { icon::PLAYLIST_ADD }, single && i == 1, false)
+                        }
+                    });
                 }
             }
             _ => {
@@ -142,7 +146,7 @@ impl App {
                 if track.source == "youtube" {
                     items.push(item("radio", "Radio starten", icon::RADIO, false, false));
                 }
-                items.push(item("wavely", "Zu Wavely-Playlist hinzufügen", icon::PLAYLIST_ADD, true, true));
+                items.push(item("playlists", "Zu Playlist hinzufügen", icon::PLAYLIST_ADD, true, true));
                 if track.source == "youtube" && self.yt_logged_in.load(Ordering::Relaxed) {
                     let liked = self.liked.lock().unwrap().contains(&track.id);
                     items.push(item(
@@ -152,7 +156,6 @@ impl App {
                         true,
                         false,
                     ));
-                    items.push(item("youtube", "Zu YouTube-Playlist hinzufügen", icon::YOUTUBE, false, true));
                 }
                 if self.account.logged_in().is_some()
                     && self.settings.lock().unwrap().module_on("friends")
@@ -376,7 +379,7 @@ impl App {
             return;
         }
         let Some(context) = self.menu.lock().unwrap().clone() else { return };
-        if id == "wavely" || id == "youtube" || id == "friends" {
+        if id == "playlists" || id == "friends" {
             // Untermenü an gleicher Stelle
             self.show_menu_page(id, -1.0, -1.0, -1.0);
             return;
@@ -419,36 +422,11 @@ impl App {
                     self.playlist_remove_item(&pid, index);
                 }
             }
-            "yt-new" => {
-                *self.dialog_tracks.lock().unwrap() = vec![track];
-                *self.dialog_target.lock().unwrap() = Some("youtube-new".into());
-                self.ui(|ui| {
-                    let d = ui.global::<crate::Dialog>();
-                    d.set_title("Neue YouTube-Playlist (privat)".into());
-                    d.set_value("Neue Playlist".into());
-                    d.set_confirm_text("Erstellen".into());
-                    d.set_open(true);
-                });
-            }
-            "new-playlist" => {
-                *self.dialog_tracks.lock().unwrap() = vec![track];
-                self.ask_playlist_name(None);
-            }
             other => {
                 if let Some(uid) = other.strip_prefix("send-friend:") {
                     self.friend_send_track(uid, track);
-                } else if let Some(pid) = other.strip_prefix("add:") {
-                    self.playlist_add(pid, vec![track]);
-                } else if let Some(pid) = other.strip_prefix("yt-add:") {
-                    let app = self.clone();
-                    let pid = pid.to_string();
-                    let title = self.yt_playlists.lock().unwrap().iter().find(|(id, _)| *id == pid).map(|(_, t)| t.clone()).unwrap_or_default();
-                    self.rt.spawn(async move {
-                        match ytm::ytm_add_to_playlist(&app.ytm, pid, vec![track.id.clone()]).await {
-                            Ok(()) => app.toast(&format!("Zu „{title}“ hinzugefügt"), false),
-                            Err(e) => app.toast_problem("playlist", &format!("Der Song konnte nicht zu „{title}“ hinzugefügt werden"), &e),
-                        }
-                    });
+                } else {
+                    self.playlist_pick(other, track);
                 }
             }
         }

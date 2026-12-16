@@ -86,19 +86,26 @@ impl App {
     /// Hauptfenster dafür nach vorn.
     pub(crate) fn mini_playlist_menu(self: &Arc<Self>) {
         let Some(track) = self.state.lock().unwrap().current().cloned() else { return };
-        let choices = self.playlist_choices(&track);
-        let mut entries = vec![Some(("Neue Playlist…".to_string(), false))];
-        if !choices.is_empty() {
-            entries.push(None);
+        self.refresh_remote_playlists();
+        let mut ids = Vec::new();
+        let mut entries = Vec::new();
+        for choice in self.playlist_entries(&track) {
+            let (id, entry) = match choice {
+                crate::playlist_menu::Entry::Heading(title) => {
+                    if !entries.is_empty() {
+                        ids.push(None);
+                        entries.push(mini::Entry::Line);
+                    }
+                    (None, mini::Entry::Heading(title.to_string()))
+                }
+                crate::playlist_menu::Entry::New(id) => (Some(id.to_string()), mini::Entry::Item("Neue Playlist…".into(), false)),
+                crate::playlist_menu::Entry::Playlist { id, name, has } => (Some(id), mini::Entry::Item(name, has)),
+            };
+            ids.push(id);
+            entries.push(entry);
         }
-        entries.extend(choices.iter().map(|(_, name, has)| Some((name.clone(), *has))));
-        let Some(picked) = mini::pick(&entries) else { return };
-        if picked == 0 {
-            *self.dialog_tracks.lock().unwrap() = vec![track];
-            self.ask_playlist_name(None);
-        } else if let Some((id, ..)) = choices.get(picked - 2) {
-            self.playlist_add(id, vec![track]);
-        }
+        let Some(id) = mini::pick(&entries).and_then(|i| ids.get(i).cloned().flatten()) else { return };
+        self.playlist_pick(&id, track);
         // Der Dialog wird über die Ereignisschleife geöffnet: erst danach nachsehen
         let app = self.clone();
         self.ui(move |ui| {

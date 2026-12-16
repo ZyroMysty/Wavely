@@ -205,6 +205,8 @@ impl App {
                     match spotify::spotify_login(&app.spotify).await {
                         Ok(()) => {
                             app.toast("Bei Spotify angemeldet", false);
+                            app.remote_playlists_at.lock().unwrap().take();
+                            app.refresh_remote_playlists();
                             let a = app.clone();
                             let _ = slint::invoke_from_event_loop(move || {
                                 a.refresh_if_showing(|p| matches!(p, PageKind::Sp(_) | PageKind::Settings));
@@ -224,6 +226,7 @@ impl App {
                 let app = self.clone();
                 self.rt.spawn(async move {
                     let _ = spotify::spotify_logout(&app.spotify).await;
+                    app.sp_playlists.lock().unwrap().clear();
                     app.toast("Von Spotify abgemeldet", false);
                     app.settings_changed();
                 });

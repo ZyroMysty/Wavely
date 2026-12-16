@@ -1309,7 +1309,11 @@ export component AppWindow inherits Window {
             }
         }
         Rectangle {
-            property <length> w: 260px;
+            property <length> w: min(260px, root.width - 16px);
+            // Höchstens so hoch, wie neben dem Knopf bzw. im Fenster Platz ist – der Rest scrollt
+            property <length> room: Menu.top >= 0
+                ? min(460px, max(160px, max(Menu.top - 12px, root.height - Menu.y - 8px)))
+                : root.height - 16px;
             // Aufklappen: kurz einblenden und ein Stück nachrutschen
             property <float> appear: 0;
             init => { self.appear = 1; }
@@ -1319,58 +1323,89 @@ export component AppWindow inherits Window {
             property <bool> up: Menu.top >= 0 && Menu.y + self.height > root.height - 8px && Menu.top - self.height - 4px >= 8px;
             y: (up ? Menu.top - self.height - 4px : max(8px, min(Menu.y, root.height - self.height - 8px))) - (1 - appear) * 8px;
             width: w;
-            height: list.preferred-height;
+            height: min(list.preferred-height, room);
             background: Theme.surface-2;
             border-radius: 10px;
             border-width: 1px;
             border-color: Theme.border;
             drop-shadow-blur: 24px;
             drop-shadow-color: #00000080;
-            list := VerticalLayout {
-                padding: 6px;
-                for item in Menu.items: VerticalLayout {
-                    if item.separator: Rectangle {
-                        height: 9px;
-                        Rectangle {
-                            height: 1px;
-                            background: Theme.border;
-                        }
-                    }
-                    Rectangle {
-                        height: 36px;
-                        border-radius: 6px;
-                        background: item-touch.has-hover ? Theme.hover : Theme.hover.with-alpha(0);
-                        animate background { duration: Theme.fast; }
-                        HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 10px;
-                            spacing: 12px;
-                            Icon {
-                                y: (parent.height - self.height) / 2;
-                                path: item.icon;
-                                size: 18px;
-                                color: Theme.text-dim;
+            menu-flick := Flickable {
+                content-width: self.width;
+                content-height: list.preferred-height;
+                property <[MenuItem]> items: Menu.items;
+                changed items => { self.content-y = 0px; }
+                list := VerticalLayout {
+                    width: parent.width;
+                    padding: 6px;
+                    for item in Menu.items: VerticalLayout {
+                        if item.separator: Rectangle {
+                            height: 9px;
+                            Rectangle {
+                                height: 1px;
+                                background: Theme.border;
                             }
+                        }
+                        // Überschrift (ohne Kennung und Symbol)
+                        if item.id == "" && item.icon == "": Rectangle {
+                            height: 28px;
                             Text {
-                                horizontal-stretch: 1;
+                                x: 10px;
+                                width: parent.width - 20px;
+                                height: parent.height;
                                 text: item.label;
-                                color: Theme.text;
+                                color: Theme.text-dim;
+                                font-size: 12px;
+                                font-weight: 600;
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
-                            if item.chevron: Icon {
-                                y: (parent.height - self.height) / 2;
-                                path: Icons.chevron;
-                                size: 18px;
-                                color: Theme.text-dim;
-                            }
                         }
-                        item-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { Menu.pick(item.id); }
+                        if item.id != "" || item.icon != "": Rectangle {
+                            height: 36px;
+                            border-radius: 6px;
+                            background: item-touch.has-hover ? Theme.hover : Theme.hover.with-alpha(0);
+                            animate background { duration: Theme.fast; }
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 12px;
+                                Icon {
+                                    y: (parent.height - self.height) / 2;
+                                    path: item.icon;
+                                    size: 18px;
+                                    color: Theme.text-dim;
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: item.label;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                if item.chevron: Icon {
+                                    y: (parent.height - self.height) / 2;
+                                    path: Icons.chevron;
+                                    size: 18px;
+                                    color: Theme.text-dim;
+                                }
+                            }
+                            item-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Menu.pick(item.id); }
+                            }
                         }
                     }
                 }
+            }
+            // Scrollbalken, nur wenn nicht alles hineinpasst
+            if menu-flick.content-height > menu-flick.height + 1px: Rectangle {
+                x: parent.width - 6px;
+                y: 4px + (-menu-flick.content-y / menu-flick.content-height) * (parent.height - 8px);
+                width: 3px;
+                height: (parent.height - 8px) * (menu-flick.height / menu-flick.content-height);
+                border-radius: 1.5px;
+                background: Theme.text-dim.with-alpha(0.5);
             }
         }
     }

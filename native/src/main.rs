@@ -22,6 +22,7 @@ mod menu;
 #[cfg(windows)]
 mod mini_ui;
 mod nav;
+mod playlist_menu;
 mod playlists;
 mod points;
 mod recap;
@@ -96,6 +97,10 @@ pub struct App {
     pub liked_songs: Mutex<Vec<(String, dedupe::SongKey)>>,
     /// Eigene YouTube-Playlists (ID, Name), zu denen man Songs hinzufügen kann
     pub yt_playlists: Mutex<Vec<(String, String)>>,
+    /// Eigene Spotify-Playlists (ID, Name), zu denen man Songs hinzufügen kann
+    pub sp_playlists: Mutex<Vec<(String, String)>>,
+    /// Wann beide Listen zuletzt geladen wurden (playlist_menu)
+    pub remote_playlists_at: Mutex<Option<std::time::Instant>>,
     pub playlists: Mutex<playlists::Playlists>,
     /// Charts für die Startseite
     pub charts: Mutex<Option<services::ytm::YtHome>>,
@@ -1255,6 +1260,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         liked: Mutex::new(Default::default()),
         liked_songs: Mutex::new(Vec::new()),
         yt_playlists: Mutex::new(Vec::new()),
+        sp_playlists: Mutex::new(Vec::new()),
+        remote_playlists_at: Mutex::new(None),
         playlists: Mutex::new(playlists::Playlists::load(&store)),
         charts: Mutex::new(None),
         charts_loading: AtomicBool::new(false),
@@ -1578,6 +1585,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     app.show_view(if start_view.is_empty() { "home" } else { &start_view });
     app.yt_init();
+    // Spotify-Playlists schon vor dem ersten Öffnen der Auswahl (YouTube lädt yt_init)
+    app.refresh_remote_playlists();
 
 
     // Update-Hinweis: „Jetzt installieren“
@@ -1802,6 +1811,8 @@ fn run_test_steps(app: Arc<App>, steps: String) {
             // Gemeinsame Playlist mit Beispieldaten: als Besitzer bzw. als Mitglied
             "shared-demo" => shared::demo(&app, arg != "member"),
             "points-demo" => points::demo(&app),
+            // Playlist-Auswahl mit vielen Playlists von YouTube und Spotify
+            "playlists-demo" => playlist_menu::demo(&app),
             "ytdebug" => {
                 let a = app.clone();
                 app.rt.spawn(async move {

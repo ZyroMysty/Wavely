@@ -243,20 +243,33 @@ pub fn close_player() {
     }
 }
 
-/// Auswahl unter dem Playlist-Knopf als Windows-Menü (Einträge: Text, Haken; `None` = Trennlinie).
+/// Eintrag im Windows-Menü
+pub enum Entry {
+    /// Text und Haken
+    Item(String, bool),
+    /// Überschrift (nicht wählbar)
+    Heading(String),
+    Line,
+}
+
+/// Auswahl unter dem Playlist-Knopf als Windows-Menü.
 /// Gibt den gewählten Eintrag zurück. Läuft modal; die Zustands-Ausleihe ist dabei frei.
-pub fn pick(entries: &[Option<(String, bool)>]) -> Option<usize> {
+pub fn pick(entries: &[Entry]) -> Option<usize> {
     let (hwnd, rect) = with_mini(|mini| (mini.hwnd, mini.items.iter().find(|(_, i)| *i == Item::Playlist).map(|(r, _)| *r)))?;
     unsafe {
         let menu = CreatePopupMenu().ok()?;
         for (i, entry) in entries.iter().enumerate() {
             match entry {
-                Some((text, checked)) => {
+                Entry::Item(text, _) | Entry::Heading(text) => {
                     let wide: Vec<u16> = text.replace('&', "&&").encode_utf16().chain(std::iter::once(0)).collect();
-                    let flags = if *checked { MF_STRING | MF_CHECKED } else { MF_STRING };
+                    let flags = match entry {
+                        Entry::Heading(_) => MF_STRING | MF_GRAYED,
+                        Entry::Item(_, true) => MF_STRING | MF_CHECKED,
+                        _ => MF_STRING,
+                    };
                     let _ = AppendMenuW(menu, flags, i + 1, PCWSTR(wide.as_ptr()));
                 }
-                None => {
+                Entry::Line => {
                     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
                 }
             }

@@ -975,6 +975,28 @@ pub struct SpCreated {
     pub url: Option<String>,
 }
 
+/// Songs an eine Playlist anhängen (Pakete à 100)
+pub async fn spotify_add_to_playlist(spotify: &Spotify, id: &str, track_ids: &[String]) -> Result<(), String> {
+    for chunk in track_ids.chunks(100) {
+        let uris: Vec<String> = chunk.iter().map(|id| format!("spotify:track:{id}")).collect();
+        spotify
+            .player_request(reqwest::Method::POST, &format!("/playlists/{id}/items"), Some(serde_json::json!({ "uris": uris })))
+            .await?;
+    }
+    Ok(())
+}
+
+/// Playlists (ID, Name), zu denen man Songs hinzufügen darf: eigene und gemeinsam bearbeitete
+pub async fn spotify_own_playlists(spotify: &Spotify) -> Result<Vec<(String, String)>, String> {
+    let (me, playlists) = tokio::join!(spotify.get("/me"), spotify.paginate("/me/playlists?limit=50", 500));
+    let me = me?["id"].as_str().unwrap_or_default().to_string();
+    Ok(playlists?.iter().filter(|p| writable(p, &me)).filter_map(to_playlist).map(|p| (p.id, p.title)).collect())
+}
+
+fn writable(playlist: &Value, me: &str) -> bool {
+    playlist["collaborative"].as_bool() == Some(true) || (!me.is_empty() && playlist["owner"]["id"].as_str() == Some(me))
+}
+
 /// Neue Playlist im eigenen Spotify-Konto anlegen und Songs hinzufügen (Pakete à 100).
 pub async fn spotify_create_playlist(
     spotify: &Spotify,
@@ -993,11 +1015,6 @@ pub async fn spotify_create_playlist(
         .await?
         .ok_or("Spotify hat keine Playlist zurückgegeben")?;
     let id = created["id"].as_str().ok_or("Spotify hat keine Playlist zurückgegeben")?.to_string();
-    for chunk in track_ids.chunks(100) {
-        let uris: Vec<String> = chunk.iter().map(|id| format!("spotify:track:{id}")).collect();
-        spotify
-            .player_request(reqwest::Method::POST, &format!("/playlists/{id}/items"), Some(serde_json::json!({ "uris": uris })))
-            .await?;
-    }
+    spotify_add_to_playlist(spotify, &id, &track_ids).await?;
     Ok(SpCreated { id, url: created["external_urls"]["spotify"].as_str().map(str::to_string) })
 }

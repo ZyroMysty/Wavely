@@ -460,19 +460,9 @@ impl App {
             Some(target) if target == "together-remote" => self.together_join_as(value, crate::together::Mode::Remote),
             Some(target) if target == "friend-add" => self.friend_add(value),
             Some(target) if target.starts_with("shared-") => self.shared_confirmed(&target),
-            Some(target) if target == "youtube-new" => {
+            Some(target) if target == "youtube-new" || target == "spotify-new" => {
                 let tracks = std::mem::take(&mut *self.dialog_tracks.lock().unwrap());
-                let app = self.clone();
-                self.rt.spawn(async move {
-                    let ids = tracks.iter().map(|t| t.id.clone()).collect();
-                    match crate::services::ytm::ytm_create_playlist(&app.ytm, value.clone(), "PRIVATE".into(), ids).await {
-                        Ok(id) => {
-                            app.yt_playlists.lock().unwrap().insert(0, (id, value.clone()));
-                            app.toast(&format!("YouTube-Playlist „{value}“ erstellt"), false);
-                        }
-                        Err(e) => app.toast_problem("playlist", &format!("Die Playlist „{value}“ konnte nicht erstellt werden"), &e),
-                    }
-                });
+                self.remote_playlist_create(&target, value, tracks);
             }
             Some(id) => {
                 self.playlists.lock().unwrap().rename(&id, &value);
