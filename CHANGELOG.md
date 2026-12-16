@@ -4,25 +4,18 @@ Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen w
 
 ## Unveröffentlicht
 
-## 1.2.0-test.4 – 2026-12-16
-- Ab-18-Songs: mehrere Fehler behoben; eine abgelaufene YouTube-Anmeldung wird automatisch aufgefrischt, und Wavely sagt dir, wenn in deinem Google-Konto der Altersnachweis fehlt
-- „Zu Playlist hinzufügen“ zeigt jetzt auch deine Playlists von YouTube Music und Spotify – auch für Songs aus anderen Quellen
-- Songs in Listen starten mit einem einfachen Klick auf den Play-Knopf vor dem Titel
-
-## 1.2.0-test.3 – 2026-12-14
-- Knopf „Zu Playlist hinzufügen“ direkt in der Player-Leiste und im Mini-Player
-- Gemeinsame Playlists: Freunde einladen und zusammen bearbeiten; du legst fest, wer was darf
-- Wochen-Challenges mit Bonuspunkten
-- Automatische Playlists: Top 50 diesen Monat, Entdeckt diese Woche und Lange nicht gehört
-
-## 1.2.0-test.2 – 2026-12-14
+## 1.2.0 – 2026-12-16
 - Zusammen hören läuft jetzt live: Play, Pause und Spulen passieren bei allen gleichzeitig
 - Party als Fernbedienung: selbst mithören oder nur steuern; der Gastgeber legt fest, was Mitglieder dürfen; im Raum-Menü sieht man, wer dabei ist
-- Punkte für jeden Song, den du zum ersten Mal hörst – mit Rangliste unter Freunden
+- Gemeinsame Playlists: Freunde einladen und zusammen bearbeiten; du legst fest, wer was darf
+- Punkte für jeden Song, den du zum ersten Mal hörst – mit Rangliste unter Freunden und Wochen-Challenges für Bonuspunkte
+- Automatische Playlists: Top 50 diesen Monat, Entdeckt diese Woche und Lange nicht gehört
+- Knopf „Zu Playlist hinzufügen“ in der Player-Leiste und im Mini-Player – mit deinen Playlists von Wavely, YouTube Music und Spotify
 - Listen sortieren (Titel, Künstler, Album, Dauer, Hinzugefügt) oder eigene Reihenfolge per Ziehen
+- Songs in Listen starten mit einem einfachen Klick auf den Play-Knopf vor dem Titel
 - Strg + ↑/↓ für die Lautstärke; Tastenkürzel gehen auch nach dem Suchen
 - Schutz vor zu vielen Songs und Einladungen hintereinander
-- Weniger Wiedergabefehler bei einzelnen Songs und bei Ab-18-Songs
+- Weniger Wiedergabefehler, auch bei Ab-18-Songs; eine abgelaufene YouTube-Anmeldung wird automatisch aufgefrischt
 
 ## 1.1.0 – 2026-12-06
 - Neue Startseite: Weiterhören an der alten Stelle, Tagesmixe, Neues von deinen Künstlern und Stimmungs-Knöpfe
