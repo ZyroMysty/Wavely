@@ -99,8 +99,9 @@ impl Cause {
 
 /// Ursache aus der technischen Meldung erkennen (ohne Netz-Prüfung, siehe `diagnose`)
 pub fn classify(detail: &str) -> Cause {
-    let m = detail.to_lowercase();
-    let has = |words: &[&str]| words.iter().any(|w| m.contains(w));
+    // Adressen enthalten beliebige Zahlen (z. B. „404“ in der IP-Adresse) und sagen nichts zur Ursache
+    let m = map_urls(detail, |_| String::new()).to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| if w.bytes().all(|b| b.is_ascii_digit()) { has_number(&m, w) } else { m.contains(w) });
     if has(&["altersnachweis"]) {
         return Cause::AgeUnverified;
     }
@@ -158,6 +159,41 @@ pub fn classify(detail: &str) -> Cause {
     Cause::Other
 }
 
+/// Steht die Zahl für sich (nicht als Teil einer längeren Zahl oder Kennung)?
+fn has_number(text: &str, number: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric()).any(|word| word == number)
+}
+
+/// Jede http(s)-Adresse im Text ersetzen
+fn map_urls(text: &str, replace: impl Fn(&str) -> String) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = [rest.find("https://"), rest.find("http://")].into_iter().flatten().min() {
+        out.push_str(&rest[..start]);
+        let url = &rest[start..];
+        let end = url.find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | '“' | '”')).unwrap_or(url.len());
+        out.push_str(&replace(&url[..end]));
+        rest = &url[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Adressen kürzen: ohne Parameter (darin stecken IP-Adresse, Schlüssel und Ablaufzeiten) und ohne
+/// den wechselnden Servernamen von YouTube. So gehören gleiche Fehler auch zur selben Gruppe.
+pub fn shorten_urls(text: &str) -> String {
+    map_urls(text, |url| {
+        let Some(query) = url.find(['?', '#']) else { return url.to_string() };
+        let base = &url[..query];
+        let (scheme, rest) = base.split_once("://").unwrap_or(("https", base));
+        let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let host = if host.ends_with(".googlevideo.com") { "googlevideo.com" } else { host };
+        // Ein Doppelpunkt nach der Adresse gehört zum Satz („…?a=b: dns error“)
+        let tail = if url.ends_with(':') { ":" } else { "" };
+        format!("{scheme}://{host}/{path}{tail}")
+    })
+}
+
 /// Betroffener Dienst laut technischer Meldung (leer, wenn nicht erkennbar)
 pub fn service_of(detail: &str) -> &'static str {
     let m = detail.to_lowercase();
@@ -192,10 +228,13 @@ fn network_error(m: &str) -> bool {
         "connection reset",
         "connection closed",
         "connection aborted",
+        "verbindung abgebrochen",
         "network is unreachable",
         "timed out",
         "timeout",
         "os error 10051",
+        "os error 10053",
+        "os error 10054",
         "os error 10060",
         "os error 10061",
         "os error 10065",
@@ -340,6 +379,18 @@ mod tests {
         assert_eq!(classify("Spotify antwortete mit 401 Unauthorized"), Cause::LoginExpired);
         assert_eq!(classify("Firebase antwortete mit 503 Service Unavailable"), Cause::ServiceDown);
         assert_eq!(classify("irgendwas"), Cause::Other);
+    }
+
+    /// Zahlen in Adressen sind keine Fehlercodes (#137: „404“ in der IP-Adresse)
+    #[test]
+    fn urls_do_not_decide_the_cause() {
+        let e = "error sending request for url (https://rr2---sn-2oh0j5-53.googlevideo.com/videoplayback?expire=1&ip=2001%3Adb8%3A4040%3A2800&dur=403.401)";
+        assert_eq!(classify(e), Cause::Offline);
+        assert_eq!(service_of(e), "YouTube");
+        assert_eq!(shorten_urls(e), "error sending request for url (https://googlevideo.com/videoplayback)");
+        assert_eq!(shorten_urls("a https://x.de/b?c=d: dns error, https://y.de/z"), "a https://x.de/b: dns error, https://y.de/z");
+        assert_eq!(classify("HTTP 14041"), Cause::Other);
+        assert_eq!(classify("YouTube liefert den Song gerade nicht (HTTP 404)"), Cause::Unavailable);
     }
 
     #[test]

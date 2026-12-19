@@ -64,7 +64,8 @@ impl Ytm {
             login_marker,
             rp,
             ytdlp,
-            http: reqwest::Client::new(),
+            // Hängende Verbindungen abbrechen, damit ein neuer Versuch möglich ist
+            http: reqwest::Client::builder().connect_timeout(Duration::from_secs(8)).read_timeout(Duration::from_secs(20)).build().map_err(err)?,
             streams: Mutex::new(HashMap::new()),
             sts: Mutex::new(None),
             views: Mutex::new(HashMap::new()),
@@ -143,13 +144,10 @@ impl Ytm {
 
     /// Lädt `len` Bytes der Audiodatei ab `start`. Ergebnis: Daten und Gesamtgröße.
     pub async fn fetch(&self, id: &str, start: u64, len: u64) -> Result<(Vec<u8>, u64), String> {
-        // Ab dem zweiten Versuch eine frische URL ohne Premium holen (abgelaufen oder gesperrt):
-        // Mit Anmeldung nimmt yt-dlp den TV-Client, dessen Adressen Wavely selbst nicht laden darf
-        for attempt in 0..3 {
-            if attempt == 1 {
-                self.ytdlp.mark_premium_failed();
-            }
-            let info = self.stream_info(id, attempt > 0).await?;
+        let (mut refused, mut dropped) = (0, 0);
+        let mut refresh = false;
+        loop {
+            let info = self.stream_info(id, refresh).await?;
             if info.size > 0 && start >= info.size {
                 return Ok((Vec::new(), info.size));
             }
@@ -157,33 +155,58 @@ impl Ytm {
             if info.size > 0 {
                 end = end.min(info.size - 1);
             }
-            let mut request = self.http.get(&info.url);
-            for (name, value) in &info.headers {
-                request = request.header(name, value);
+            match self.fetch_part(&info, start, end).await {
+                Ok(part) => return Ok(part),
+                // Abgelaufen oder gesperrt: frische URL ohne Premium holen. Mit Anmeldung nimmt
+                // yt-dlp den TV-Client, dessen Adressen Wavely selbst nicht laden darf
+                Err(PartError::Refused) => {
+                    refused += 1;
+                    if refused == 1 {
+                        self.ytdlp.mark_premium_failed();
+                    }
+                    if refused == 3 {
+                        return Err("YouTube hat den Song nicht freigegeben (HTTP 403, auch mit neuer Adresse)".into());
+                    }
+                    refresh = true;
+                }
+                // Verbindung abgebrochen: erst dieselbe Adresse nochmal, dann eine frische (führt
+                // meist zu einem anderen YouTube-Server). Ohne Internet bringt beides nichts.
+                Err(PartError::Dropped(e)) => {
+                    dropped += 1;
+                    if dropped == 3 || (dropped == 2 && !crate::problem::internet_ok().await) {
+                        return Err(e);
+                    }
+                    refresh = dropped == 2;
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+                Err(PartError::Other(e)) => return Err(e),
             }
-            let response = request
-                .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
-                .send()
-                .await
-                .map_err(err)?;
-            let status = response.status();
-            if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::GONE {
-                continue;
-            }
-            if !status.is_success() {
-                return Err(format!("YouTube liefert den Song gerade nicht (HTTP {})", status.as_u16()));
-            }
-            let total = response
-                .headers()
-                .get(reqwest::header::CONTENT_RANGE)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.rsplit('/').next())
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(info.size);
-            let bytes = response.bytes().await.map_err(err)?;
-            return Ok((bytes.to_vec(), total));
         }
-        Err("YouTube hat den Song nicht freigegeben (HTTP 403, auch mit neuer Adresse)".into())
+    }
+
+    /// Ein Stück einer Stream-Adresse laden (ein Versuch)
+    async fn fetch_part(&self, info: &StreamInfo, start: u64, end: u64) -> Result<(Vec<u8>, u64), PartError> {
+        let mut request = self.http.get(&info.url);
+        for (name, value) in &info.headers {
+            request = request.header(name, value);
+        }
+        let response = request.header(reqwest::header::RANGE, format!("bytes={start}-{end}")).send().await.map_err(dropped)?;
+        let status = response.status();
+        if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::GONE {
+            return Err(PartError::Refused);
+        }
+        if !status.is_success() {
+            return Err(PartError::Other(format!("YouTube liefert den Song gerade nicht (HTTP {})", status.as_u16())));
+        }
+        let total = response
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.rsplit('/').next())
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(info.size);
+        let bytes = response.bytes().await.map_err(dropped)?;
+        Ok((bytes.to_vec(), total))
     }
 
     /// Dateiendung für den Decoder („webm“ oder „m4a“)
@@ -191,6 +214,27 @@ impl Ytm {
         let info = self.stream_info(id, false).await.ok()?;
         Some(if info.mime.contains("mp4") { "m4a" } else { "webm" })
     }
+}
+
+/// Warum ein Stück nicht geladen werden konnte
+enum PartError {
+    /// YouTube verweigert die Adresse (403/410)
+    Refused,
+    /// Verbindung nicht zustande gekommen oder abgebrochen
+    Dropped(String),
+    Other(String),
+}
+
+/// Verbindungsfehler ohne Adresse, dafür mit dem eigentlichen Grund (den zeigt reqwest selbst nicht)
+fn dropped(e: reqwest::Error) -> PartError {
+    let e = e.without_url();
+    let mut text = format!("YouTube-Verbindung abgebrochen: {e}");
+    let mut source = std::error::Error::source(&e);
+    while let Some(cause) = source {
+        text.push_str(&format!(": {cause}"));
+        source = cause.source();
+    }
+    PartError::Dropped(text)
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -1061,6 +1105,45 @@ mod tests {
         assert_eq!(parse_date_ms("1970-01-01"), Some(0));
         assert_eq!(parse_date_ms("2026-12-04T10:00:00-08:00"), Some(1_796_342_400_000));
         assert_eq!(parse_date_ms("2026"), None);
+    }
+
+    /// Bricht die Verbindung ab, wird dieselbe Adresse still nochmal versucht (#137)
+    #[test]
+    fn dropped_connection_is_retried() {
+        use std::io::{Read, Write};
+        let dir = std::env::temp_dir().join(format!("wavely-test-dropped-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        // Platzhalter: yt-dlp darf hier gar nicht gebraucht werden
+        std::fs::write(dir.join("bin/yt-dlp.exe"), b"").unwrap();
+        let paths = crate::host::Paths { data: dir.clone(), cache: dir.clone() };
+        let ytm = Ytm::new(&paths, YtDlp::init(&paths).unwrap()).unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/videoplayback?ip=4040", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            // Erste Anfrage: mitten in der Antwort abbrechen
+            let (mut c, _) = listener.accept().unwrap();
+            let _ = c.read(&mut buf);
+            c.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\nContent-Range: bytes 0-3/4\r\n\r\nab").unwrap();
+            drop(c);
+            let (mut c, _) = listener.accept().unwrap();
+            let _ = c.read(&mut buf);
+            c.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\nContent-Range: bytes 0-3/4\r\n\r\nabcd").unwrap();
+        });
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let info = StreamInfo { url, size: 4, mime: "audio/webm".into(), headers: vec![], fetched: Instant::now() };
+        rt.block_on(async { ytm.streams.lock().await.insert("x".into(), info.clone()) });
+        assert_eq!(rt.block_on(ytm.fetch("x", 0, 4)).unwrap(), (b"abcd".to_vec(), 4));
+        server.join().unwrap();
+
+        // Server weg: Meldung mit Grund, ohne Adresse, als Verbindungsfehler erkannt
+        let Err(PartError::Dropped(e)) = rt.block_on(ytm.fetch_part(&info, 0, 3)) else { panic!("Verbindungsfehler erwartet") };
+        println!("{e}");
+        assert!(!e.contains("4040") && !e.contains("http://"));
+        assert_eq!(crate::problem::classify(&e), crate::problem::Cause::Offline);
+        assert_eq!(crate::problem::service_of(&e), "YouTube");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Neuerscheinungen und Stimmungen (Netz nötig): cargo test -- --ignored home_live

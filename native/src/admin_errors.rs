@@ -91,7 +91,7 @@ pub struct Group {
 
 /// Meldung zum Gruppieren: Ursachen-Kennung, Song-IDs, Titel in „…“ und lange Zahlen entfernen
 pub fn normalize(message: &str) -> String {
-    let message = strip_cause(message);
+    let message = crate::problem::shorten_urls(strip_cause(message));
     let mut out = String::new();
     let mut in_quote = false;
     for c in message.chars() {

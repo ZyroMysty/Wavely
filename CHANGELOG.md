@@ -3,6 +3,8 @@
 Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen wird daraus der Abschnitt der neuen Version; dessen Text zeigt Wavely im Update-Hinweis an.
 
 ## Unveröffentlicht
+- Bricht die Verbindung zu YouTube kurz ab, lädt der Song von selbst weiter statt „nicht verfügbar“ zu melden
+- Automatische Fehlerberichte enthalten keine IP-Adresse mehr
 
 ## 1.2.0 – 2026-12-16
 - Zusammen hören läuft jetzt live: Play, Pause und Spulen passieren bei allen gleichzeitig

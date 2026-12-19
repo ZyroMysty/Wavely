@@ -53,7 +53,8 @@ pub fn report(area: &str, message: &str) {
 
 /// Fehler melden, mit eigenem Zusammenhang (sonst: laufender Song und offene Seite)
 pub fn report_with(area: &str, message: &str, context: Option<String>) {
-    let message = message.trim();
+    // Adressen nur gekürzt melden: In den Parametern steht u. a. die IP-Adresse
+    let message = crate::problem::shorten_urls(message.trim());
     if message.is_empty() || std::env::var_os("WAVELY_TEST_STEPS").is_some() || std::env::var_os("WAVELY_TEST_PLAY").is_some() {
         return;
     }
