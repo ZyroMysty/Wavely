@@ -4,7 +4,6 @@ Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen w
 
 ## Unveröffentlicht
 - Bricht die Verbindung zu YouTube kurz ab, lädt der Song von selbst weiter statt „nicht verfügbar“ zu melden
-- Automatische Fehlerberichte enthalten keine IP-Adresse mehr
 
 ## 1.2.0 – 2026-12-16
 - Zusammen hören läuft jetzt live: Play, Pause und Spulen passieren bei allen gleichzeitig
