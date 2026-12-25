@@ -1,11 +1,11 @@
 {
-  "version": "1.2.0",
-  "notes": "- Zusammen hören läuft jetzt live: Play, Pause und Spulen passieren bei allen gleichzeitig\n- Party als Fernbedienung: selbst mithören oder nur steuern; der Gastgeber legt fest, was Mitglieder dürfen; im Raum-Menü sieht man, wer dabei ist\n- Gemeinsame Playlists: Freunde einladen und zusammen bearbeiten; du legst fest, wer was darf\n- Punkte für jeden Song, den du zum ersten Mal hörst – mit Rangliste unter Freunden und Wochen-Challenges für Bonuspunkte\n- Automatische Playlists: Top 50 diesen Monat, Entdeckt diese Woche und Lange nicht gehört\n- Knopf „Zu Playlist hinzufügen“ in der Player-Leiste und im Mini-Player – mit deinen Playlists von Wavely, YouTube Music und Spotify\n- Listen sortieren (Titel, Künstler, Album, Dauer, Hinzugefügt) oder eigene Reihenfolge per Ziehen\n- Songs in Listen starten mit einem einfachen Klick auf den Play-Knopf vor dem Titel\n- Strg + ↑/↓ für die Lautstärke; Tastenkürzel gehen auch nach dem Suchen\n- Schutz vor zu vielen Songs und Einladungen hintereinander\n- Weniger Wiedergabefehler, auch bei Ab-18-Songs; eine abgelaufene YouTube-Anmeldung wird automatisch aufgefrischt",
-  "pub_date": "2026-12-16T10:11:21.181Z",
+  "version": "1.2.1",
+  "notes": "- Bricht die Verbindung zu YouTube kurz ab, lädt der Song von selbst weiter statt „nicht verfügbar“ zu melden",
+  "pub_date": "2026-12-25T15:40:18.300Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NGRFb2htbHJwSzJCV2ZNUzJ4eW5UVWhjWll5SERWOVF4SnpBMHFvdnVlcVpUZFE5cUU3VVZjWWEzcTJhVzR4ZW5aS0trbVhwQ1pKSXVBY011eUhadEFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDE1ODIyCWZpbGU6V2F2ZWx5XzEuMi4wX3g2NC1zZXR1cC5leGUKa2pnbEZlMFc5akdqQm9RaUlFemlFVy9IR0ZhcjdhUlRYZFNyeXAzTERDRjhBdXVNdG53SmFHa09EekQvSWZZeFRaQURUcUtUcmVUMG10Sm5UUFNLQ3c9PQo=",
-      "url": "https://github.com/ZyroMysty/Wavely/releases/download/v1.2.0/Wavely_1.2.0_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NGZjcXJDelNvamQ2eWdCZGRIelI0aG12Qm9iTXlWaDhVdXowSU83RTFFZjNUUDI3T0FIMGNTVTdHYjRFYVFNVHZPbmFLSUpoYS9sL2VuZ3pYOHZuVHdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjEzMDQ5CWZpbGU6V2F2ZWx5XzEuMi4xX3g2NC1zZXR1cC5leGUKNjRWZkdYNTVHbDlyVVJ4UHRFRlVITmxYMlQ4ZjAzK1EyUVBFTU8xaGZ0elV4cE83dUhDTzhxTlAzMmRZeUxoK0s0ZjA1ak1NN3dSOWNSQUtLL3ZLQXc9PQo=",
+      "url": "https://github.com/ZyroMysty/Wavely/releases/download/v1.2.1/Wavely_1.2.1_x64-setup.exe"
     }
   }
 }
