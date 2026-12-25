@@ -3,6 +3,8 @@
 Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen wird daraus der Abschnitt der neuen Version; dessen Text zeigt Wavely im Update-Hinweis an.
 
 ## Unveröffentlicht
+
+## 1.2.1 – 2026-12-25
 - Bricht die Verbindung zu YouTube kurz ab, lädt der Song von selbst weiter statt „nicht verfügbar“ zu melden
 
 ## 1.2.0 – 2026-12-16
