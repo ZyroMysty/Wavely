@@ -3,11 +3,14 @@
 Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen wird daraus der Abschnitt der neuen Version; dessen Text zeigt Wavely im Update-Hinweis an.
 
 ## Unveröffentlicht
+
+## 1.2.2-test.1 – 2026-12-28
 - Songs starten schneller, vor allem beim Weiterschalten: Die nächsten Songs werden schon vorbereitet
 - Klick auf den Songtitel in der Player-Leiste zeigt den laufenden Song groß
 - „Weiterhören“ auf der Startseite: Klick auf den Titel öffnet die Playlist, Klick aufs Bild hört weiter
 - Gesperrte oder gelöschte Songs werden übersprungen, die Musik läuft mit dem nächsten Song weiter
 - Discord zeigt nichts mehr an, solange die Musik pausiert ist
+- In niedrigen Fenstern bleibt die Player-Leiste sichtbar, die Seitenleiste scrollt
 
 ## 1.2.1 – 2026-12-25
 - Bricht die Verbindung zu YouTube kurz ab, lädt der Song von selbst weiter statt „nicht verfügbar“ zu melden
