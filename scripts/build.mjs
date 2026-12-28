@@ -16,7 +16,16 @@ mkdirSync(stage, { recursive: true });
 
 console.log(`Baue Wavely ${version} …`);
 execFileSync("cargo", ["build", "--release"], { cwd: native, stdio: "inherit" });
-copyFileSync(join(native, "target", "release", "wavely-native.exe"), join(stage, "wavely-native.exe"));
+// Den Ausgabeordner nennt Cargo selbst (CARGO_TARGET_DIR kann ihn verlegen)
+const metadata = execFileSync("cargo", ["metadata", "--no-deps", "--format-version", "1"], { cwd: native, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+const exe = join(stage, "wavely-native.exe");
+copyFileSync(join(JSON.parse(metadata).target_directory, "release", "wavely-native.exe"), exe);
+// Nie ein altes Programm einpacken: Sonst bietet Wavely dasselbe Update immer wieder an
+const built = execFileSync("powershell", ["-NoProfile", "-Command", "(Get-Item -LiteralPath $env:WAVELY_EXE).VersionInfo.FileVersion"], {
+  encoding: "utf8",
+  env: { ...process.env, WAVELY_EXE: exe },
+}).trim();
+if (built !== version) throw new Error(`${exe} hat Version ${built || "?"} statt ${version}.`);
 
 // yt-dlp mitliefern (npm run setup:ytdlp lädt es nach native/bin)
 const ytdlp = [join(native, "bin", "yt-dlp.exe"), join(process.env.APPDATA, "com.wavely.native", "bin", "yt-dlp.exe")].find(existsSync);
