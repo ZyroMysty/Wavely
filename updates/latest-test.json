@@ -1,10 +1,10 @@
 {
   "version": "1.2.1",
   "notes": "- Bricht die Verbindung zu YouTube kurz ab, lädt der Song von selbst weiter statt „nicht verfügbar“ zu melden",
-  "pub_date": "2026-12-25T15:40:18.300Z",
+  "pub_date": "2026-12-28T14:11:20.662Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NGZjcXJDelNvamQ2eWdCZGRIelI0aG12Qm9iTXlWaDhVdXowSU83RTFFZjNUUDI3T0FIMGNTVTdHYjRFYVFNVHZPbmFLSUpoYS9sL2VuZ3pYOHZuVHdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjEzMDQ5CWZpbGU6V2F2ZWx5XzEuMi4xX3g2NC1zZXR1cC5leGUKNjRWZkdYNTVHbDlyVVJ4UHRFRlVITmxYMlQ4ZjAzK1EyUVBFTU8xaGZ0elV4cE83dUhDTzhxTlAzMmRZeUxoK0s0ZjA1ak1NN3dSOWNSQUtLL3ZLQXc9PQo=",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NFpmd0Qrd3ZyWFIzamd6a3F5YzYxNlNlLzJ6T1p1MFNOR1hyK3M3clMwZk5oeVgxcVk5UmhZOXp0dXBYUHhac0Q3a2Z5MHovbWp6NFhPTlBqUEJpWWdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDY2OTM2CWZpbGU6V2F2ZWx5XzEuMi4xX3g2NC1zZXR1cC5leGUKMDM1QXZra3ZYTnRWYStzZloxbEgwcCtPR2RKajEreDgrZFMvYm95dUUzY3dWNE5PdCs5ZG4yL0hRV0IydmVUNHR6SHU1emZORmZjTmt5MHpuSlpzQkE9PQo=",
       "url": "https://github.com/ZyroMysty/Wavely/releases/download/v1.2.1/Wavely_1.2.1_x64-setup.exe"
     }
   }
