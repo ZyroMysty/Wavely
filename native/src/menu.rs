@@ -217,15 +217,17 @@ impl App {
             let s = self.settings.lock().unwrap();
             (s.discord_enabled, s.discord_display.clone())
         };
-        let track = {
-            let s = self.state.lock().unwrap();
-            s.current().cloned().map(|t| (t, s.position, s.duration, !s.playing))
-        };
-        let presence = self.presence.clone();
+        let app = self.clone();
         self.rt.spawn_blocking(move || {
-            let mut presence = presence.lock().unwrap();
+            let mut presence = app.presence.lock().unwrap();
+            // Erst jetzt nachsehen: Bei schnellem Pause/Play können sich die Aufrufe überholen.
+            // Pausiert: gar nichts anzeigen
+            let track = {
+                let s = app.state.lock().unwrap();
+                s.current().filter(|_| s.playing).cloned().map(|t| (t, s.position, s.duration))
+            };
             match track {
-                Some((t, position, duration, paused)) if enabled => presence.set(&crate::services::presence::Track {
+                Some((t, position, duration)) if enabled => presence.set(&crate::services::presence::Track {
                     title: t.title,
                     artist: t.artist.unwrap_or_else(|| "Unbekannter Künstler".into()),
                     album: t.album,
@@ -233,7 +235,6 @@ impl App {
                     url: t.url,
                     position,
                     duration,
-                    paused,
                     display: Some(display),
                 }),
                 _ => presence.clear(),

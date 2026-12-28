@@ -25,6 +25,8 @@ export struct Card {
     has-cover: bool,
     // Künstler: rundes Bild
     round: bool,
+    // „Weiterhören“: Bild spielt weiter, Titel öffnet die Playlist
+    can-open: bool,
 }
 
 export struct PageRow {
@@ -229,8 +231,11 @@ component CardView inherits Rectangle {
     // Einblenden beim Seitenwechsel (0 → 1), schon pro Kachel versetzt
     in property <float> appear: 1;
     callback open();
+    // Titel angeklickt (nur bei card.can-open)
+    callback open-page();
+    property <bool> hovered: touch.has-hover || title-touch.has-hover;
     border-radius: Theme.radius;
-    background: touch.has-hover ? Theme.surface-2 : Theme.surface-2.with-alpha(0);
+    background: hovered ? Theme.surface-2 : Theme.surface-2.with-alpha(0);
     animate background { duration: Theme.fast; }
     opacity: appear;
     touch := TouchArea {
@@ -246,13 +251,13 @@ component CardView inherits Rectangle {
             height: self.width;
             Rectangle {
                 // Beim Darüberfahren hebt sich das Bild leicht an
-                y: touch.has-hover ? -3px : 0px;
+                y: root.hovered ? -3px : 0px;
                 animate y { duration: Theme.fast; easing: ease-out; }
                 width: parent.width;
                 height: parent.height;
                 border-radius: card.round ? self.width / 2 : 8px;
                 background: Theme.surface-2;
-                drop-shadow-blur: touch.has-hover ? 16px : 0px;
+                drop-shadow-blur: root.hovered ? 16px : 0px;
                 drop-shadow-color: #00000060;
                 Rectangle {
                     border-radius: parent.border-radius;
@@ -268,23 +273,43 @@ component CardView inherits Rectangle {
                         size: 40px;
                         color: Theme.text-dim;
                     }
+                    // Zeigt, dass ein Klick aufs Bild abspielt (und nicht öffnet)
+                    if card.can-open && touch.has-hover: Rectangle {
+                        background: #00000070;
+                        Icon {
+                            path: Icons.play;
+                            size: 48px;
+                            color: white;
+                        }
+                    }
                 }
             }
         }
         Rectangle { height: 4px; }
         Text {
             text: card.title;
-            color: Theme.text;
+            color: title-touch.has-hover ? Theme.accent : Theme.text;
             font-weight: 600;
             overflow: elide;
             horizontal-alignment: card.round ? center : left;
         }
         Text {
-            text: card.subtitle;
+            text: title-touch.has-hover ? "Öffnen ›" : card.subtitle;
             color: Theme.text-dim;
             font-size: 13px;
             overflow: elide;
             horizontal-alignment: card.round ? center : left;
+        }
+    }
+    // Alles unter dem Bild (das Bild ist so hoch wie breit, 12px Rand)
+    title-touch := TouchArea {
+        y: root.width - 12px;
+        height: root.height - self.y;
+        enabled: card.can-open;
+        visible: card.can-open;
+        mouse-cursor: pointer;
+        clicked => {
+            root.open-page();
         }
     }
 }
@@ -294,6 +319,7 @@ component CardGrid inherits Rectangle {
     in property <[Card]> cards;
     in property <float> appear: 1;
     callback open(int);
+    callback open-page(int);
     property <int> columns: max(1, floor((self.width + 0px) / 182px));
     property <length> cell-width: self.width / columns;
     property <length> cell-height: cell-width + 54px;
@@ -308,6 +334,9 @@ component CardGrid inherits Rectangle {
         appear: max(0, min(1, (root.appear - (mod(i, columns) + floor(i / columns)) * 0.07) / 0.6));
         open => {
             root.open(i);
+        }
+        open-page => {
+            root.open-page(i);
         }
     }
 }
@@ -331,6 +360,8 @@ export global Page {
     callback refresh();
     callback play(int);
     callback card(int, int);
+    // Titel einer „Weiterhören“-Kachel: ihre Playlist öffnen
+    callback card-open(int, int);
     callback action(string);
     // Knopf mit Stelle (für Menüs): links, unter dem Knopf, Oberkante des Knopfs
     callback action-at(string, length, length, length);
@@ -1255,6 +1286,9 @@ export component PageView inherits Rectangle {
                 cards: row.kind == "cards" ? row.cards : [];
                 open(ci) => {
                     Page.card(ri, ci);
+                }
+                open-page(ci) => {
+                    Page.card-open(ri, ci);
                 }
             }
         }

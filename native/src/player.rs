@@ -115,6 +115,30 @@ impl State {
     pub fn current(&self) -> Option<&Track> {
         self.index.and_then(|i| self.queue.get(i))
     }
+
+    /// Nächster und übernächster Song beim Weiterschalten
+    pub fn upcoming(&self) -> (Option<Track>, Option<Track>) {
+        let Some(i) = self.index else { return (None, None) };
+        let at = |n: usize| match self.queue.get(i + n) {
+            Some(t) => Some(t.clone()),
+            None if self.repeat == Repeat::All && self.queue.len() > n => self.queue.get((i + n) % self.queue.len()).cloned(),
+            None => None,
+        };
+        (at(1), at(2))
+    }
+
+    /// Song ging nicht: Soll der nächste in der Warteschlange kommen? Nach drei Fehlern
+    /// hintereinander wird angehalten, statt die ganze Warteschlange durchzuprobieren.
+    pub fn skip_after_error(&mut self, may_skip: bool) -> bool {
+        self.error_streak += 1;
+        if self.error_streak >= 3 {
+            self.error = Some("Mehrere Songs gingen nicht – angehalten".into());
+            self.error_retry = true;
+            self.error_streak = 0;
+            return false;
+        }
+        may_skip && self.index.is_some_and(|i| i + 1 < self.queue.len())
+    }
 }
 
 /// Die Kubik-Kurve macht den Regler im leisen Bereich feiner (wie bisher)
@@ -211,56 +235,121 @@ pub struct Preloaded {
     pub hint: Option<String>,
 }
 
-/// Nächsten Song schon gegen Ende des laufenden vorbereiten, damit er ohne „Lädt…“ startet:
-/// Stream-Adresse (yt-dlp braucht ein paar Sekunden) und das erste Stück holen.
-pub fn preload_next(app: &Arc<crate::App>) {
-    let next = {
+/// Nächste Songs vorbereiten, damit sie ohne „Lädt…“ starten – auch beim Weiterschalten: vom
+/// nächsten die Stream-Adresse (yt-dlp braucht ein paar Sekunden) und das erste Stück, vom
+/// übernächsten nur die Adresse. `late`: kurz vor Schluss noch einmal, falls es vorher nicht
+/// geklappt hat.
+pub fn preload_next(app: &Arc<crate::App>, late: bool) {
+    let (next, after) = {
         let s = app.state.lock().unwrap();
-        if s.repeat == Repeat::One {
+        if s.repeat == Repeat::One && late {
             return;
         }
-        match s.index {
-            Some(i) if i + 1 < s.queue.len() => s.queue.get(i + 1).cloned(),
-            _ if s.repeat == Repeat::All => s.queue.first().cloned(),
-            _ => None,
-        }
+        s.upcoming()
     };
     let Some(track) = next else { return };
     let key = format!("{}:{}", track.source, track.id);
-    // Nur einmal je Song anstoßen
+    // Nur einmal je Song (und Zeitpunkt) anstoßen
     {
+        let started_key = format!("{key}|{late}");
         let mut started = app.preload_key.lock().unwrap();
-        if started.as_deref() == Some(key.as_str()) {
+        if started.as_deref() == Some(started_key.as_str()) {
             return;
         }
-        *started = Some(key.clone());
-    }
-    // Lokal und offline startet sofort; Spotify Premium spielt Spotify selbst
-    if track.path.as_ref().is_some_and(|p| std::path::Path::new(p).exists()) || app.offline.path_of(&track.id).is_some() {
-        return;
-    }
-    #[cfg(windows)]
-    if app.can_play_on_spotify(&track) {
-        return;
+        *started = Some(started_key);
     }
     let app = app.clone();
-    let handle = app.rt.clone();
     app.rt.clone().spawn(async move {
-        if track.source == "soundcloud" && !track.snipped {
-            // Lädt die Datei in den Zwischenspeicher, start_load findet sie dann sofort
-            let _ = app.soundcloud.prepared_file(&track.id).await;
-            return;
+        let ready = app.preloaded.lock().unwrap().as_ref().is_some_and(|p| p.key == key);
+        if !ready {
+            preload(&app, &track, key).await;
         }
-        let Ok(id) = app.resolve_video(&track).await else { return };
-        let ytm = app.ytm.clone();
-        let hint = ytm.stream_hint(&id).await.map(str::to_string);
-        let fetch: FetchChunk = Arc::new(move |start, len| {
-            let ytm = ytm.clone();
-            let id = id.clone();
-            handle.block_on(async move { ytm.fetch(&id, start, len).await })
-        });
-        let Ok(Ok(source)) = tokio::task::spawn_blocking(move || HttpSource::open(fetch)).await else { return };
-        // Inzwischen weitergesprungen oder Warteschlange geändert? Dann verfällt es beim nächsten Laden
-        *app.preloaded.lock().unwrap() = Some(Preloaded { key, source, hint });
+        if let Some(track) = after.filter(|t| !late && !starts_at_once(&app, t) && !plays_from_soundcloud(t)) {
+            if let Ok(id) = app.resolve_video(&track).await {
+                app.ytm.prefetch(&id).await;
+            }
+        }
     });
+}
+
+/// Lokal und offline startet sofort; Spotify Premium spielt Spotify selbst
+fn starts_at_once(app: &Arc<crate::App>, track: &Track) -> bool {
+    if track.path.as_ref().is_some_and(|p| std::path::Path::new(p).exists()) || app.offline.path_of(&track.id).is_some() {
+        return true;
+    }
+    #[cfg(windows)]
+    if app.can_play_on_spotify(track) {
+        return true;
+    }
+    false
+}
+
+fn plays_from_soundcloud(track: &Track) -> bool {
+    track.source == "soundcloud" && !track.snipped
+}
+
+async fn preload(app: &Arc<crate::App>, track: &Track, key: String) {
+    if starts_at_once(app, track) {
+        return;
+    }
+    if plays_from_soundcloud(track) {
+        // Lädt die Datei in den Zwischenspeicher, start_load findet sie dann sofort
+        let _ = app.soundcloud.prepared_file(&track.id).await;
+        return;
+    }
+    let Ok(id) = app.resolve_video(track).await else { return };
+    let ytm = app.ytm.clone();
+    let hint = ytm.stream_hint(&id).await.map(str::to_string);
+    let handle = app.rt.clone();
+    let fetch: FetchChunk = Arc::new(move |start, len| {
+        let ytm = ytm.clone();
+        let id = id.clone();
+        handle.block_on(async move { ytm.fetch(&id, start, len).await })
+    });
+    let Ok(Ok(source)) = tokio::task::spawn_blocking(move || HttpSource::open(fetch)).await else { return };
+    // Inzwischen weitergesprungen oder Warteschlange geändert? Dann nicht den Platz des richtigen nehmen
+    let wanted = app.state.lock().unwrap().upcoming().0.is_some_and(|t| format!("{}:{}", t.source, t.id) == key);
+    if wanted {
+        *app.preloaded.lock().unwrap() = Some(Preloaded { key, source, hint });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upcoming_songs() {
+        let t = |id: &str| Track { id: id.into(), ..Default::default() };
+        let ids = |s: &State| {
+            let (a, b) = s.upcoming();
+            (a.map(|t| t.id), b.map(|t| t.id))
+        };
+        let mut s = State { queue: vec![t("a"), t("b"), t("c")], index: Some(0), ..Default::default() };
+        assert_eq!(ids(&s), (Some("b".into()), Some("c".into())));
+        s.index = Some(2);
+        assert_eq!(ids(&s), (None, None));
+        s.repeat = Repeat::All;
+        assert_eq!(ids(&s), (Some("a".into()), Some("b".into())));
+        s.index = None;
+        assert_eq!(ids(&s), (None, None));
+    }
+
+    #[test]
+    fn skips_after_error() {
+        let mut s = State { queue: vec![Track::default(); 5], index: Some(0), ..Default::default() };
+        assert!(s.skip_after_error(true));
+        s.index = Some(1);
+        assert!(s.skip_after_error(true));
+        s.index = Some(2);
+        // Dritter Fehler hintereinander: anhalten
+        assert!(!s.skip_after_error(true));
+        assert!(s.error.is_some() && s.error_retry && s.error_streak == 0);
+        // Mitglied im Raum oder Story: nicht selbst weiterspringen
+        assert!(!s.skip_after_error(false));
+        // Letzter Song: stehen bleiben, die Ursache bleibt sichtbar
+        s = State { queue: vec![Track::default()], index: Some(0), ..Default::default() };
+        assert!(!s.skip_after_error(true));
+        assert!(s.error.is_none());
+    }
 }

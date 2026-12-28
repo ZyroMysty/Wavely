@@ -28,6 +28,11 @@ impl App {
         if self.story_is_open() {
             return self.story_key(key);
         }
+        // Esc schließt die große Ansicht des laufenden Songs
+        if key == "\u{1b}" && self.is_expanded() {
+            self.set_expanded(false);
+            return true;
+        }
         let position = self.state.lock().unwrap().position;
         let volume = self.state.lock().unwrap().volume;
         match (key, ctrl) {

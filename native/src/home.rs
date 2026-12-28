@@ -347,7 +347,7 @@ fn continue_tiles(app: &Arc<App>, p: &mut PageData) -> Vec<CardData> {
             subtitle: format!("{} · {}", c.subtitle, t.title),
             art: c.art.clone().or_else(|| t.artwork_url.clone()),
             round: false,
-            target: Target::Action(format!("continue:{i}")),
+            target: Target::Continue { index: i, page: app.context_page(&c.key).map(Box::new) },
         });
     }
     // Rest: zuletzt gehörte Songs
@@ -782,10 +782,6 @@ impl App {
             }
             return true;
         }
-        if let Some(i) = action.strip_prefix("continue:").and_then(|i| i.parse::<usize>().ok()) {
-            self.continue_context(i);
-            return true;
-        }
         if let Some(id) = action.strip_prefix("mood:") {
             self.play_mood(id);
             return true;
@@ -942,8 +938,17 @@ impl App {
         }
     }
 
+    /// Seite, zu der ein Kontext gehört (Radios und Stimmungen haben keine, gelöschte Playlists auch nicht)
+    fn context_page(&self, key: &str) -> Option<PageKind> {
+        let page = PageKind::from_key(key)?;
+        match &page {
+            PageKind::Playlist(id) if self.playlists.lock().unwrap().get(id).is_none() => None,
+            _ => Some(page),
+        }
+    }
+
     /// Kachel unter „Weiterhören“: Kontext mit Song und Stelle fortsetzen
-    fn continue_context(self: &Arc<Self>, i: usize) {
+    pub fn continue_context(self: &Arc<Self>, i: usize) {
         let Some(c) = self.home.recent.lock().unwrap().get(i).cloned() else { return };
         if c.queue.is_empty() {
             return;

@@ -22,7 +22,6 @@ pub struct Track {
     pub position: f64,
     /// Gesamtlänge in Sekunden (0 bei Livestreams)
     pub duration: f64,
-    pub paused: bool,
     /// Was Discord in der Mitgliederliste zeigt: "details" (Songtitel), "state" (Künstler), "name" (Wavely)
     #[serde(default)]
     pub display: Option<String>,
@@ -51,11 +50,7 @@ impl Presence {
 
     pub fn set(&mut self, track: &Track) {
         let details = discord_text(&track.title);
-        let state = if track.paused {
-            discord_text(&format!("Pausiert · {}", track.artist))
-        } else {
-            discord_text(&track.artist)
-        };
+        let state = discord_text(&track.artist);
         let large_text = track.album.as_deref().map(discord_text);
 
         let mut assets = Assets::new();
@@ -78,7 +73,7 @@ impl Presence {
             .state(&state)
             .assets(assets);
 
-        if !track.paused && track.duration > 0.0 {
+        if track.duration > 0.0 {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs_f64())

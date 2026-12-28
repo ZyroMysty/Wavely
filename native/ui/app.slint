@@ -48,6 +48,12 @@ export global Player {
     // YouTube-Song: Klick aufs Cover öffnet das Video auf youtube.com im Browser
     in property <bool> can-open-video;
     callback open-video();
+    // Große Ansicht des laufenden Songs (now_playing.rs)
+    in-out property <bool> expanded;
+    in property <image> big-cover;
+    in property <bool> has-big-cover;
+    in property <color> big-color: #3a3a48;
+    callback toggle-expanded();
 
     callback toggle-play();
     callback next();
@@ -953,9 +959,15 @@ component PlayerBar inherits Rectangle {
                 alignment: center;
                 Text {
                     text: Player.title;
-                    color: Theme.text;
+                    color: title-touch.has-hover ? Theme.accent : Theme.text;
                     font-weight: 600;
                     overflow: elide;
+                    // Klick auf den Titel: große Ansicht auf/zu
+                    title-touch := TouchArea {
+                        enabled: Player.has-track;
+                        mouse-cursor: pointer;
+                        clicked => { Player.toggle-expanded(); }
+                    }
                 }
                 artist-text := Text {
                     text: Player.error != "" ? Player.error : Player.loading ? "Lädt…" : Player.artist;
@@ -1166,6 +1178,89 @@ component PlayerBar inherits Rectangle {
 
 }
 
+// Große Ansicht des laufenden Songs (Klick auf den Titel in der Player-Leiste)
+component NowPlaying inherits Rectangle {
+    property <length> side: max(120px, min(560px, min(self.width - 80px, self.height - 200px)));
+    property <float> appear: 0;
+    init => { self.appear = 1; }
+    animate appear { duration: Theme.normal; easing: ease-out; }
+    opacity: appear;
+    background: Theme.bg;
+    Rectangle {
+        background: @linear-gradient(180deg, Player.big-color.mix(Theme.bg, 0.55) 0%, Theme.bg 90%);
+    }
+    // Klicks und Mausrad nicht an die Seite darunter durchlassen
+    TouchArea {
+        scroll-event(e) => { accept }
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: max(24px, (parent.height - root.side - 116px) / 2) + (1 - root.appear) * 16px;
+        width: root.side;
+        height: root.side;
+        border-radius: self.width * 0.03;
+        background: Theme.surface-2;
+        drop-shadow-blur: 32px;
+        drop-shadow-color: #00000070;
+        if Player.has-big-cover: Image {
+            width: parent.width;
+            height: parent.height;
+            source: Player.big-cover;
+            image-fit: cover;
+        }
+        // Bis das große Bild da ist: das kleine aus der Player-Leiste
+        if !Player.has-big-cover && Player.has-cover: Image {
+            width: parent.width;
+            height: parent.height;
+            source: Player.cover;
+            image-fit: cover;
+        }
+        if !Player.has-big-cover && !Player.has-cover: Icon {
+            path: Icons.music;
+            size: root.side * 0.4;
+            color: Theme.text-dim;
+        }
+    }
+    VerticalLayout {
+        x: 40px;
+        y: max(24px, (parent.height - root.side - 116px) / 2) + root.side + 24px;
+        width: parent.width - 80px;
+        height: 92px;
+        spacing: 6px;
+        alignment: start;
+        Text {
+            text: Player.title;
+            color: Theme.text;
+            font-size: 28px;
+            font-weight: 700;
+            overflow: elide;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            Text {
+                text: Player.error != "" ? Player.error : Player.loading ? "Lädt…" : Player.artist;
+                color: Player.error != "" ? Theme.accent : big-artist-touch.has-hover ? Theme.text : Theme.text-dim;
+                font-size: 17px;
+                overflow: elide;
+                big-artist-touch := TouchArea {
+                    enabled: Player.error == "" && !Player.loading;
+                    mouse-cursor: pointer;
+                    clicked => { Player.open-artist(); }
+                }
+            }
+        }
+    }
+    IconButton {
+        x: 20px;
+        y: 20px;
+        size: 40px;
+        icon: Icons.close;
+        icon-size: 22px;
+        clicked => { Player.toggle-expanded(); }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Wavely";
     icon: @image-url("../assets/icons/128x128.png");
@@ -1270,6 +1365,14 @@ export component AppWindow inherits Window {
             }
         }
         PlayerBar { }
+    }
+
+    // Große Ansicht des laufenden Songs: über Seitenleiste und Seite, neben dem Seitenfeld
+    if Player.expanded: NowPlaying {
+        x: 0;
+        y: 0;
+        width: root.width - panel-box.width;
+        height: root.height - 88px;
     }
 
     // Verlauf: Lasche am rechten Fensterrand zum Aus- und Einklappen (zusätzlich zum Knopf unten).

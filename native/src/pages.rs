@@ -16,6 +16,9 @@ pub enum Target {
     Playlist(String),
     /// Beliebige Seite öffnen
     Open(Box<crate::nav::PageKind>),
+    /// „Weiterhören“: Klick aufs Bild spielt den Kontext weiter (Index in `Home::recent`),
+    /// Klick auf den Titel öffnet dessen Seite (falls es eine gibt)
+    Continue { index: usize, page: Option<Box<crate::nav::PageKind>> },
     /// Song der Seite abspielen (Index in `PageData::tracks`)
     Track(usize),
     /// Knopf mit Kennung (siehe `App::page_action`)
@@ -221,7 +224,9 @@ pub fn show(app: &Arc<App>, ui: &crate::AppWindow, page: &PageData) {
                         Target::Collection { id, .. } | Target::Artist { id, .. } | Target::Playlist(id) => id.clone().into(),
                         Target::Track(i) => format!("track:{i}").into(),
                         Target::Open(_) => c.title.clone().into(),
+                        Target::Continue { index, .. } => format!("continue:{index}").into(),
                     },
+                    can_open: matches!(&c.target, Target::Continue { page: Some(_), .. }),
                     title: c.title.clone().into(),
                     subtitle: c.subtitle.clone().into(),
                     cover: Default::default(),

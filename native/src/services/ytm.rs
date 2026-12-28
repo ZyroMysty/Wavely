@@ -43,6 +43,9 @@ pub struct Ytm {
     pub ytdlp: YtDlp,
     pub http: reqwest::Client,
     pub streams: Mutex<HashMap<String, StreamInfo>>,
+    /// Songs, deren Stream-Adresse gerade geholt wird: Wer dieselbe braucht, wartet darauf
+    /// (z. B. auf den vorbereiteten Song springen), statt yt-dlp ein zweites Mal zu starten
+    pub loading: Mutex<HashMap<String, std::sync::Arc<Mutex<()>>>>,
     /// Signatur-Zeitstempel des aktuellen YouTube-Players (für die Verlaufs-Meldung)
     pub sts: Mutex<Option<(u64, Instant)>>,
     /// Aufrufzahlen für „KI-Songs ausblenden“ (bis zum Beenden gemerkt)
@@ -67,21 +70,28 @@ impl Ytm {
             // Hängende Verbindungen abbrechen, damit ein neuer Versuch möglich ist
             http: reqwest::Client::builder().connect_timeout(Duration::from_secs(8)).read_timeout(Duration::from_secs(20)).build().map_err(err)?,
             streams: Mutex::new(HashMap::new()),
+            loading: Mutex::new(HashMap::new()),
             sts: Mutex::new(None),
             views: Mutex::new(HashMap::new()),
         })
     }
 
     async fn stream_info(&self, id: &str, refresh: bool) -> Result<StreamInfo, String> {
-        if !refresh {
-            if let Some(info) = self.streams.lock().await.get(id) {
-                if info.fetched.elapsed() < STREAM_MAX_AGE {
-                    return Ok(info.clone());
-                }
-            }
+        let asked = Instant::now();
+        // Beim Erneuern zählt nur eine Adresse, die nach dieser Anfrage geholt wurde
+        let usable = |info: &StreamInfo| if refresh { info.fetched > asked } else { info.fetched.elapsed() < STREAM_MAX_AGE };
+        if let Some(info) = self.streams.lock().await.get(id).filter(|i| usable(i)) {
+            return Ok(info.clone());
         }
-        // Sperre nicht während yt-dlp läuft halten (dauert ein paar Sekunden)
-        let audio = self.ytdlp.audio(id).await?;
+        let turn = self.loading.lock().await.entry(id.to_string()).or_default().clone();
+        let _turn = turn.lock().await;
+        if let Some(info) = self.streams.lock().await.get(id).filter(|i| usable(i)) {
+            return Ok(info.clone());
+        }
+        // Sperre der Adressen nicht während yt-dlp läuft halten (dauert ein paar Sekunden)
+        let audio = self.ytdlp.audio(id).await;
+        self.loading.lock().await.remove(id);
+        let audio = audio?;
         let info = StreamInfo {
             url: audio.url,
             size: audio.size,

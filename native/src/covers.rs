@@ -65,6 +65,36 @@ impl Covers {
             let _ = slint::invoke_from_event_loop(move || done(Image::from_rgba8(pixels)));
         });
     }
+
+    /// Einzelnes großes Bild laden, ohne es im Speicher zu behalten; `done` läuft im UI-Thread.
+    /// Gibt es die große Fassung nicht, kommt die normale.
+    pub fn load_large(&self, app: &Arc<App>, url: String, size: u32, done: impl FnOnce(Image) + Send + 'static) {
+        let app = app.clone();
+        app.rt.clone().spawn(async move {
+            let large = large_url(&url, size);
+            let mut pixels = fetch(&app.covers.http, &large, size).await;
+            if pixels.is_none() && large != url {
+                pixels = fetch(&app.covers.http, &url, size).await;
+            }
+            let Some(pixels) = pixels else { return };
+            let _ = slint::invoke_from_event_loop(move || done(Image::from_rgba8(pixels)));
+        });
+    }
+}
+
+/// Google liefert Cover in der Größe, die am Ende der Adresse steht („=w120-h120-l90-rj“, „=s576“)
+fn large_url(url: &str, size: u32) -> String {
+    let Some((base, options)) = url.rsplit_once('=').filter(|_| url.contains("googleusercontent.com") || url.contains("ggpht.com")) else {
+        return url.to_string();
+    };
+    let options: Vec<String> = options
+        .split('-')
+        .map(|o| match o.split_at_checked(1) {
+            Some((k @ ("w" | "h" | "s"), n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => format!("{k}{size}"),
+            _ => o.to_string(),
+        })
+        .collect();
+    format!("{base}={}", options.join("-"))
 }
 
 /// Bild-Adresse eines Songs: Cover-URL oder (lokale Datei) das eingebettete Bild
@@ -155,4 +185,15 @@ pub fn fill(app: &Arc<App>, model: &Rc<VecModel<TrackRow>>, urls: Vec<Option<Str
         r.cover = image;
         r.has_cover = true;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn large_covers() {
+        let l = |u: &str| super::large_url(u, 640);
+        assert_eq!(l("https://lh3.googleusercontent.com/a-b=w120-h120-l90-rj"), "https://lh3.googleusercontent.com/a-b=w640-h640-l90-rj");
+        assert_eq!(l("https://yt3.googleusercontent.com/x=s576"), "https://yt3.googleusercontent.com/x=s640");
+        assert_eq!(l("https://i.ytimg.com/vi/x/hq720.jpg?sqp=w120"), "https://i.ytimg.com/vi/x/hq720.jpg?sqp=w120");
+    }
 }

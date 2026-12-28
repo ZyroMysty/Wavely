@@ -22,6 +22,7 @@ mod menu;
 #[cfg(windows)]
 mod mini_ui;
 mod nav;
+mod now_playing;
 mod playlist_menu;
 mod playlists;
 mod points;
@@ -151,6 +152,8 @@ pub struct App {
     pub preload_key: Mutex<Option<String>>,
     /// Cover, das die Wiedergabeleiste gerade zeigt bzw. lädt
     pub player_cover: Mutex<Option<String>>,
+    /// Cover der großen Ansicht (now_playing.rs)
+    pub big_cover: Mutex<Option<String>>,
     pub sleep_end_of_track: AtomicBool,
     pub sleep_token: AtomicU64,
     /// Gemessene Lautheit je Song (für die Angleichung)
@@ -365,6 +368,7 @@ impl App {
                     p.set_has_cover(false);
                 }
             }
+            app.sync_now_playing(ui);
             // Liedanzeige links in der Wiedergabeleiste: Slint zeichnet nur Bereiche neu, die es für
             // geändert hält, und übersieht diesen Teil manchmal (Titel, Cover und Herz blieben alt,
             // bis zufällig etwas anderes dort neu gezeichnet wurde). sync_player läuft nur bei echten
@@ -530,7 +534,8 @@ impl App {
     }
 
     /// Bei vorübergehenden Fehlern (Internet weg, YouTube verweigert, Dienst nicht erreichbar)
-    /// wird einmal still neu versucht, bevor eine Meldung erscheint
+    /// wird einmal still neu versucht, bevor eine Meldung erscheint. Gesperrte und gelöschte Songs
+    /// werden übersprungen (kurzer Hinweis, dann der nächste).
     fn load_audio_attempt(self: &Arc<Self>, index: usize, track: Track, start_at: f64, attempt: u32) {
         let app = self.clone();
         let again = track.clone();
@@ -567,7 +572,8 @@ impl App {
                     });
                     return;
                 }
-                {
+                let may_skip = problem.cause == crate::problem::Cause::Unavailable && app.may_skip_after_error();
+                let skip = {
                     let mut s = app.state.lock().unwrap();
                     if s.index != Some(index) || s.generation != generation_before {
                         return;
@@ -580,11 +586,28 @@ impl App {
                     };
                     s.error = Some(problem.cause.short(service));
                     s.error_retry = problem.cause.retryable();
-                }
+                    may_skip && s.skip_after_error(true)
+                };
                 problem.report_with("wiedergabe", context);
                 app.sync_player();
+                if skip {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if still_current(&app) {
+                            app.toast(&format!("„{title}“ ist nicht verfügbar – weiter mit dem nächsten Song"), false);
+                            app.next();
+                        }
+                    });
+                } else {
+                    app.send_presence();
+                }
             });
         });
+    }
+
+    /// Nach einem Fehler selbst zum nächsten Song springen? Nicht als Mitglied im Raum (das würde
+    /// für alle weiterschalten) und nicht in der Story (die bestimmt ihre Songs selbst).
+    fn may_skip_after_error(&self) -> bool {
+        self.together_member().is_none() && self.story_snapshot().is_none()
     }
 
     /// „Erneut versuchen“ in der Player-Leiste: laufenden Song an derselben Stelle neu laden
@@ -884,9 +907,12 @@ impl App {
                 };
                 self.stats_progress(position);
                 self.lyrics_progress(position);
-                // 25 Sekunden vor Schluss den nächsten Song vorbereiten
+                // Gleich nach dem Start die nächsten Songs vorbereiten (für schnelles Weiterschalten),
+                // kurz vor Schluss noch einmal nachsehen
                 if duration > 30.0 && duration - position < 25.0 {
-                    player::preload_next(self);
+                    player::preload_next(self, true);
+                } else if position >= 2.0 {
+                    player::preload_next(self, false);
                 }
                 if self.last_resume_save.lock().unwrap().elapsed().as_secs() >= 5 {
                     self.save_resume();
@@ -953,6 +979,7 @@ impl App {
                 }
             }
             Event::Error { generation, message } => {
+                let may_skip = self.may_skip_after_error();
                 let skip = {
                     let mut s = self.state.lock().unwrap();
                     if generation != s.generation {
@@ -960,7 +987,6 @@ impl App {
                     }
                     s.loading = false;
                     s.playing = false;
-                    s.error_streak += 1;
                     let problem = crate::problem::Problem::quick("Der Song konnte nicht abgespielt werden", &message);
                     let context = s.current().map(|t| format!("Song {}:{} „{}“", t.source, t.id, t.title)).unwrap_or_default();
                     problem.report_with("wiedergabe", context);
@@ -973,19 +999,14 @@ impl App {
                         }),
                     });
                     s.error_retry = problem.cause.retryable();
-                    let more = s.index.is_some_and(|i| i + 1 < s.queue.len());
-                    if s.error_streak >= 3 {
-                        s.error = Some("Mehrere Songs gingen nicht – angehalten".into());
-                        s.error_retry = true;
-                        s.error_streak = 0;
-                        false
-                    } else {
-                        more
-                    }
+                    s.skip_after_error(may_skip)
                 };
                 self.sync_player();
                 if skip {
                     self.next();
+                } else {
+                    // Angehalten: auch bei Discord nichts mehr anzeigen
+                    self.send_presence();
                 }
             }
         }
@@ -1303,6 +1324,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         preloaded: Mutex::new(None),
         preload_key: Mutex::new(None),
         player_cover: Mutex::new(None),
+        big_cover: Mutex::new(None),
         sleep_end_of_track: AtomicBool::new(false),
         sleep_token: AtomicU64::new(0),
         loudness: Mutex::new(store.loudness()),
@@ -1408,6 +1430,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     pg.on_play(move |row| a.page_play(row as usize));
     let a = app.clone();
     pg.on_card(move |row, card| a.page_card(row as usize, card as usize));
+    let a = app.clone();
+    pg.on_card_open(move |row, card| a.page_card_open(row as usize, card as usize));
     let a = app.clone();
     pg.on_action(move |id| a.page_action(&id));
     let a = app.clone();
@@ -1528,7 +1552,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     story::wire(&app, &ui);
     let a = app.clone();
-    p.on_open_artist(move || a.open_current_artist());
+    p.on_open_artist(move || {
+        a.set_expanded(false);
+        a.open_current_artist();
+    });
+    let a = app.clone();
+    p.on_toggle_expanded(move || a.toggle_expanded());
     let a = app.clone();
     p.on_open_video(move || a.open_current_video());
     let a = app.clone();
@@ -1748,6 +1777,8 @@ fn run_test_steps(app: Arc<App>, steps: String) {
                 }
             }
             "card" if nums.len() == 2 => app.page_card(nums[0], nums[1]),
+            // card-open=Zeile,Kachel: Titel einer „Weiterhören“-Kachel anklicken
+            "card-open" if nums.len() == 2 => app.page_card_open(nums[0], nums[1]),
             "play" if !nums.is_empty() => app.page_play(nums[0]),
             "action" => app.page_action(arg),
             "back" => app.back(),
@@ -1891,6 +1922,8 @@ fn run_test_steps(app: Arc<App>, steps: String) {
                     app.add_to_queue(t);
                 }
             }
+            // Große Ansicht des laufenden Songs auf/zu
+            "expand" => app.toggle_expanded(),
             "more" => app.open_more_menu(1300.0, 900.0),
             "update-notice" => {
                 if let Some(ui) = app.ui.upgrade() {

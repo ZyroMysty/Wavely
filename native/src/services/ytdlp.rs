@@ -22,7 +22,8 @@ const DENO_ZIP: &str = "https://github.com/denoland/deno/releases/latest/downloa
 /// „visionos“ und „android_vr“ liefern direkt ladbare Adressen. Nur diese beiden fragen: Steht
 /// „default“ mit in der Liste, nimmt die Formatwahl („webm“ bevorzugt) die webm-Datei des
 /// TV-Clients, sobald visionos für einen Song nur m4a hat – und die gibt 403 (Ticket #129).
-const STREAM_CLIENTS: &str = "youtube:player_client=visionos,android_vr";
+/// Segment-Listen (HLS/DASH) braucht Wavely nicht; ohne sie antwortet yt-dlp deutlich schneller.
+const STREAM_CLIENTS: &str = "youtube:player_client=visionos,android_vr;skip=hls,dash,translated_subs";
 /// Rückfall, wenn die beiden nichts liefern, und mit Anmeldung (beide können keine Cookies)
 const STREAM_CLIENTS_DEFAULT: &str = "youtube:player_client=default";
 /// Ab-18-Song ohne Anmeldung: nur ein Hinweis, kein Fehler (wird nicht gemeldet)

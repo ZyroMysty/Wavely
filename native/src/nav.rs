@@ -31,6 +31,62 @@ pub enum PageKind {
     Placeholder(&'static str),
 }
 
+impl PageKind {
+    /// Seite aus ihrem Schlüssel (`format!("{page:?}")`, so steht sie in recent.json). `None`, wenn
+    /// der Schlüssel keine Seite mit Songs meint (z. B. „radio:…“, „mood:…“).
+    pub fn from_key(key: &str) -> Option<Self> {
+        let (head, mut text) = quoted_strings(key);
+        let mut next = || if text.is_empty() { None } else { Some(text.remove(0)) };
+        Some(match head.as_str() {
+            "Yt(Collection { kind: " => Self::Yt(youtube::YtPage::Collection { kind: next()?, id: next()?, title: next()?, art: next() }),
+            "Yt(Artist { id: " => Self::Yt(youtube::YtPage::Artist { id: next()?, name: next()? }),
+            "Sp(Collection { kind: " => {
+                Self::Sp(crate::spotify_view::SpPage::Collection { kind: next()?, id: next()?, title: next()?, art: next() })
+            }
+            "Sp(Artist { id: " => Self::Sp(crate::spotify_view::SpPage::Artist { id: next()?, name: next()? }),
+            "Sc(Collection { id: " => Self::Sc(crate::soundcloud_view::ScPage::Collection { id: next()?, title: next()?, art: next() }),
+            "Sc(Artist { id: " => Self::Sc(crate::soundcloud_view::ScPage::Artist { id: next()?, name: next()? }),
+            "Playlist(" => Self::Playlist(next()?),
+            "OfflineCollection(" => Self::OfflineCollection(next()?),
+            "Auto(" => Self::Auto(crate::auto_playlists::find(&next()?)?.id),
+            other => Self::HomeMix(other.strip_prefix("HomeMix(")?.strip_suffix(')')?.parse().ok()?),
+        })
+    }
+}
+
+/// Text vor dem ersten Anführungszeichen und alle Zeichenketten in der Debug-Schreibweise von Rust
+fn quoted_strings(text: &str) -> (String, Vec<String>) {
+    let mut chars = text.chars();
+    let head: String = chars.by_ref().take_while(|c| *c != '"').collect();
+    let mut list = Vec::new();
+    // Nach dem ersten Anführungszeichen beginnt die erste Zeichenkette
+    let mut inside = head.len() < text.len();
+    while inside {
+        let mut s = String::new();
+        loop {
+            match chars.next() {
+                Some('\\') => match chars.next() {
+                    Some('n') => s.push('\n'),
+                    Some('r') => s.push('\r'),
+                    Some('t') => s.push('\t'),
+                    Some('0') => s.push('\0'),
+                    Some('u') => {
+                        let hex: String = chars.by_ref().take_while(|c| *c != '}').filter(|c| *c != '{').collect();
+                        s.extend(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32));
+                    }
+                    Some(c) => s.push(c),
+                    None => break,
+                },
+                Some('"') | None => break,
+                Some(c) => s.push(c),
+            }
+        }
+        list.push(s);
+        inside = chars.by_ref().any(|c| c == '"');
+    }
+    (head, list)
+}
+
 /// Scrollposition je Seite: Alle Seiten teilen sich eine Liste in der Oberfläche. Ohne das hier
 /// bliebe beim Wechsel (andere Seite, anderer Einstellungs-Reiter) die alte Position stehen.
 #[derive(Default)]
@@ -356,6 +412,10 @@ impl App {
             let page = ui.global::<Page>();
             // Weich einblenden: neue Seite oder fertig geladen (nicht bei kleinen Aktualisierungen)
             let fresh = app.scroll.lock().unwrap().key != key || (page.get_loading() && !loading);
+            // Andere Seite geöffnet: Die große Ansicht des laufenden Songs würde sie verdecken
+            if app.scroll.lock().unwrap().key != key {
+                app.set_expanded(false);
+            }
             if fresh {
                 page.set_transition(page.get_transition().wrapping_add(1));
             }
@@ -464,6 +524,7 @@ impl App {
             Some(pages::Target::Artist { id, name }) => self.yt_open(youtube::YtPage::Artist { id, name }),
             Some(pages::Target::Playlist(id)) => self.open(PageKind::Playlist(id)),
             Some(pages::Target::Open(page)) => self.open(*page),
+            Some(pages::Target::Continue { index, .. }) => self.continue_context(index),
             Some(pages::Target::Track(index)) => {
                 let tracks = self.page.lock().unwrap().tracks.clone();
                 if index < tracks.len() {
@@ -473,6 +534,17 @@ impl App {
             }
             Some(pages::Target::Action(id)) => self.page_action(&id),
             None => {}
+        }
+    }
+
+    /// Klick auf den Titel einer „Weiterhören“-Kachel: Playlist, Album, Künstler oder Mix öffnen
+    pub fn page_card_open(self: &Arc<Self>, row: usize, card: usize) {
+        let target = {
+            let page = self.page.lock().unwrap();
+            page.rows.get(row).and_then(|r| r.cards.get(card)).map(|c| c.target.clone())
+        };
+        if let Some(pages::Target::Continue { page: Some(page), .. }) = target {
+            self.open(*page);
         }
     }
 
@@ -549,5 +621,37 @@ impl App {
         let page = self.page.lock().unwrap();
         let index = page.rows.get(row).and_then(|r| r.track)?;
         page.tracks.get(index).cloned().map(|t| (t, index))
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+    use crate::{soundcloud_view::ScPage, spotify_view::SpPage, youtube::YtPage};
+
+    /// Jede Seite mit Songs lässt sich aus ihrem gespeicherten Schlüssel wieder öffnen
+    #[test]
+    fn pages_from_keys() {
+        let odd = "„A“ \"b\", art: Some(\\) \n ❄️ \u{200b}ü { }".to_string();
+        let art = Some("https://x.de/a=s576".to_string());
+        for page in [
+            PageKind::Yt(YtPage::Collection { kind: "playlist".into(), id: "LM".into(), title: ":|".into(), art: art.clone() }),
+            PageKind::Yt(YtPage::Collection { kind: "album".into(), id: "x".into(), title: odd.clone(), art: None }),
+            PageKind::Yt(YtPage::Artist { id: "UC1".into(), name: odd.clone() }),
+            PageKind::Sp(SpPage::Collection { kind: "playlist".into(), id: "1".into(), title: odd.clone(), art: art.clone() }),
+            PageKind::Sp(SpPage::Artist { id: "1".into(), name: "A".into() }),
+            PageKind::Sc(ScPage::Collection { id: "1".into(), title: odd, art }),
+            PageKind::Sc(ScPage::Artist { id: "1".into(), name: String::new() }),
+            PageKind::Playlist("p1".into()),
+            PageKind::OfflineCollection("o1".into()),
+            PageKind::Auto("top-month"),
+            PageKind::HomeMix(2),
+        ] {
+            let key = format!("{page:?}");
+            assert_eq!(PageKind::from_key(&key).map(|p| format!("{p:?}")), Some(key));
+        }
+        for key in ["radio:youtube:abc", "mood:schlaf", "", "Auto(\"gibts-nicht\")", "Yt(Library)", "Yt(Artist { id: \"x\""] {
+            assert!(PageKind::from_key(key).is_none(), "{key}");
+        }
     }
 }
