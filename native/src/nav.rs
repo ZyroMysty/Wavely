@@ -483,7 +483,33 @@ impl App {
     }
 
     /// Kennung der angezeigten Seite für die Scrollposition
-    fn page_key(&self) -> String {
+    /// Song aus der gemerkten Seite nehmen und sie zeigen, falls sie noch offen ist. Ohne neues
+    /// Laden: YouTube liefert kurz nach einer Änderung manchmal noch den alten Stand.
+    pub fn drop_from_page(self: &Arc<Self>, key: &str, id: &str) {
+        let data = {
+            let mut cache = self.page_cache.lock().unwrap();
+            cache.get_mut(key).map(|(data, fingerprint)| {
+                data.remove_track(id);
+                *fingerprint = format!("{:?}", data.rows);
+                data.clone()
+            })
+        };
+        if self.page_key() != key {
+            return;
+        }
+        match data {
+            Some(data) => {
+                // Ein noch laufendes Laden darf den Song nicht zurückbringen
+                self.page_token.fetch_add(1, Ordering::SeqCst);
+                let view = self.current_view();
+                let back = self.stacks.lock().unwrap().get(&view).is_some_and(|s| s.len() > 1);
+                self.set_page(data, back, false);
+            }
+            None => self.render(),
+        }
+    }
+
+    pub(crate) fn page_key(&self) -> String {
         let view = self.current_view();
         let (page, depth) = {
             let stacks = self.stacks.lock().unwrap();

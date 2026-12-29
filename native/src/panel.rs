@@ -118,7 +118,7 @@ impl App {
         let index = self.panel_rows.lock().unwrap().get(row).copied().flatten();
         let track = index.and_then(|i| self.panel_tracks.lock().unwrap().get(i).cloned());
         if let Some(track) = track {
-            self.open_track_menu(MenuContext { track, queue_index: None, playlist: None }, x, y);
+            self.open_track_menu(MenuContext { track, queue_index: None, playlist: None, yt_playlist: None }, x, y);
         }
     }
 

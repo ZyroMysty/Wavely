@@ -92,6 +92,8 @@ pub struct App {
     pub yt_logged_in: AtomicBool,
     /// YouTube-Anmeldung wird gerade geprüft (Bibliothek zeigt so lange einen Hinweis)
     pub yt_checking: AtomicBool,
+    /// Wann die YouTube-Anmeldung zuletzt erneuert wurde (immer nur eine Erneuerung zugleich)
+    pub yt_renewed: tokio::sync::Mutex<Option<std::time::Instant>>,
     /// Gelikte YouTube-Songs (Video-IDs)
     pub liked: Mutex<std::collections::HashSet<String>>,
     /// Gelikte YouTube-Songs zum Erkennen von Doppelten (Video-ID, Vergleichsform)
@@ -1296,6 +1298,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         page_token: AtomicU64::new(0),
         yt_logged_in: AtomicBool::new(false),
         yt_checking: AtomicBool::new(true),
+        yt_renewed: Default::default(),
         history: Mutex::new(load_history(&store)),
         settings: Mutex::new(settings.clone()),
         account: account::Account::new(&paths),
@@ -1453,7 +1456,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             _ => None,
         };
-        a.open_track_menu(menu::MenuContext { track, queue_index: None, playlist }, x, y);
+        let yt_playlist = a.own_youtube_playlist();
+        a.open_track_menu(menu::MenuContext { track, queue_index: None, playlist, yt_playlist }, x, y);
     });
 
     let q = ui.global::<Queue>();
@@ -1467,7 +1471,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     q.on_menu(move |i, x, y| {
         let track = a.state.lock().unwrap().queue.get(i as usize).cloned();
         if let Some(track) = track {
-            a.open_track_menu(menu::MenuContext { track, queue_index: Some(i as usize), playlist: None }, x, y);
+            a.open_track_menu(menu::MenuContext { track, queue_index: Some(i as usize), playlist: None, yt_playlist: None }, x, y);
         }
     });
 
@@ -1795,7 +1799,7 @@ fn run_test_steps(app: Arc<App>, steps: String) {
             "view" => app.show_view(arg),
             "menu" if !nums.is_empty() => {
                 if let Some((track, _)) = app.page_track(nums[0]) {
-                    app.open_track_menu(menu::MenuContext { track, queue_index: None, playlist: None }, 600.0, 300.0);
+                    app.open_track_menu(menu::MenuContext { track, queue_index: None, playlist: None, yt_playlist: None }, 600.0, 300.0);
                 }
             }
             "pick" => app.menu_pick(arg),

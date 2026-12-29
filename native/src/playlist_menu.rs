@@ -9,8 +9,10 @@ use std::{
 };
 
 use crate::{
+    nav::PageKind,
     player::Track,
     services::{spotify, ytm},
+    youtube::YtPage,
     App,
 };
 
@@ -157,11 +159,35 @@ impl App {
         self.rt.spawn(async move {
             let result = async {
                 let video = app.youtube_id(&track).await?;
-                ytm::ytm_add_to_playlist(&app.ytm, pid, vec![video]).await
+                app.with_yt_login(|| ytm::ytm_add_to_playlist(&app.ytm, pid.clone(), vec![video.clone()])).await
             };
             match result.await {
                 Ok(()) => app.toast(&format!("Zu „{title}“ hinzugefügt"), false),
                 Err(e) => app.toast_problem("playlist", &format!("Der Song konnte nicht zu „{title}“ hinzugefügt werden"), &e),
+            }
+        });
+    }
+
+    /// ID der offenen Seite, wenn sie eine eigene YouTube-Playlist ist (nur die darf man ändern)
+    pub fn own_youtube_playlist(&self) -> Option<String> {
+        let Some(PageKind::Yt(YtPage::Collection { kind, id, .. })) = self.current_page() else { return None };
+        let own = kind == "playlist"
+            && self.yt_logged_in.load(Ordering::Relaxed)
+            && self.yt_playlists.lock().unwrap().iter().any(|(i, _)| *i == id);
+        own.then_some(id)
+    }
+
+    pub fn youtube_playlist_remove(self: &Arc<Self>, pid: String, track: Track) {
+        let title = name_of(&self.yt_playlists.lock().unwrap(), &pid);
+        let key = self.page_key();
+        let app = self.clone();
+        self.rt.spawn(async move {
+            match app.with_yt_login(|| ytm::ytm_remove_from_playlist(&app.ytm, &pid, &track.id)).await {
+                Ok(()) => {
+                    app.toast(&format!("Aus „{title}“ entfernt"), false);
+                    let _ = slint::invoke_from_event_loop(move || app.drop_from_page(&key, &track.id));
+                }
+                Err(e) => app.toast_problem("playlist", &format!("Der Song konnte nicht aus „{title}“ entfernt werden"), &e),
             }
         });
     }
@@ -207,7 +233,7 @@ impl App {
                 let id = if spotify {
                     spotify::spotify_create_playlist(&app.spotify, name.clone(), None, false, ids).await?.id
                 } else {
-                    ytm::ytm_create_playlist(&app.ytm, name.clone(), "PRIVATE".into(), ids).await?
+                    app.with_yt_login(|| ytm::ytm_create_playlist(&app.ytm, name.clone(), "PRIVATE".into(), ids.clone())).await?
                 };
                 Ok::<_, String>((id, missing))
             };

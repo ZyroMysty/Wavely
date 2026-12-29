@@ -4,6 +4,10 @@ Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen w
 
 ## Unveröffentlicht
 
+## 1.2.2-test.2 – 2026-12-29
+- Die YouTube-Bibliothek bleibt nicht mehr leer, wenn Wavely lange läuft: Die Anmeldung erneuert sich von selbst
+- Songs lassen sich per Rechtsklick wieder aus eigenen YouTube-Playlists entfernen
+
 ## 1.2.2-test.1 – 2026-12-28
 - Songs starten schneller, vor allem beim Weiterschalten: Die nächsten Songs werden schon vorbereitet
 - Klick auf den Songtitel in der Player-Leiste zeigt den laufenden Song groß

@@ -150,6 +150,26 @@ impl PageData {
         }
     }
 
+    /// Ersten Song mit dieser ID herausnehmen; Nummern und Anzahl im Kopf rücken nach
+    pub fn remove_track(&mut self, id: &str) {
+        let Some(index) = self.tracks.iter().position(|t| t.id == id) else { return };
+        let before = format!("{} Titel", self.tracks.len());
+        self.tracks.remove(index);
+        let after = format!("{} Titel", self.tracks.len());
+        self.rows.retain(|r| r.track != Some(index));
+        for row in &mut self.rows {
+            if let Some(t) = row.track.as_mut().filter(|t| **t > index) {
+                *t -= 1;
+                row.number -= 1;
+            }
+            if row.kind == "hero" {
+                if let Some(start) = row.subtext.strip_suffix(&before) {
+                    row.subtext = format!("{start}{after}");
+                }
+            }
+        }
+    }
+
     pub fn cards(&mut self, cards: Vec<CardData>) {
         if !cards.is_empty() {
             self.rows.push(RowData { kind: "cards", cards, ..Default::default() });
@@ -277,3 +297,22 @@ pub fn show(app: &Arc<App>, ui: &crate::AppWindow, page: &PageData) {
 }
 
 use slint::ComponentHandle;
+
+#[cfg(test)]
+mod remove_tests {
+    use super::*;
+
+    #[test]
+    fn removed_track_leaves_no_gap() {
+        let mut p = PageData::default();
+        p.hero("Playlist", "Test", "Sarah · 3 Titel", None, false);
+        p.tracks(["a", "b", "c"].map(|id| Track { id: id.into(), ..Default::default() }));
+        p.remove_track("b");
+        assert_eq!(p.rows[0].subtext, "Sarah · 2 Titel");
+        let rows: Vec<_> = p.rows[1..].iter().map(|r| (r.track, r.number)).collect();
+        assert_eq!(rows, vec![(Some(0), 0), (Some(1), 1)]);
+        assert_eq!(p.tracks[1].id, "c");
+        p.remove_track("x");
+        assert_eq!(p.tracks.len(), 2);
+    }
+}

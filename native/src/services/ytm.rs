@@ -414,9 +414,36 @@ pub async fn ytm_library(ytm: &Ytm) -> Result<YtLibrary, String> {
             Ok::<_, rustypipe::error::Error>(p.items)
         },
     );
-    Ok(YtLibrary {
+    let library = YtLibrary {
         playlists: playlists.map_err(err)?.into_iter().map(Into::into).collect(),
         albums: albums.map_err(err)?.into_iter().map(Into::into).collect(),
+    };
+    // Ist die Anmeldung abgelaufen, meldet YouTube keinen Fehler, sondern schickt leere Listen
+    if library.playlists.is_empty() && library.albums.is_empty() && ytm_signed_in(ytm).await == Some(false) {
+        return Err(LOGIN_EXPIRED.into());
+    }
+    Ok(library)
+}
+
+/// Fehlertext bei abgelaufener Anmeldung (`problem::classify` erkennt ihn)
+const LOGIN_EXPIRED: &str = "Anmeldung abgelaufen";
+
+/// Gilt die Anmeldung bei YouTube noch? `None`: nicht feststellbar (z. B. kein Internet)
+pub async fn ytm_signed_in(ytm: &Ytm) -> Option<bool> {
+    match yt_request(ytm, "account/account_menu", serde_json::json!({})).await {
+        Ok(_) => Some(true),
+        Err(e) => (crate::problem::classify(&e) == crate::problem::Cause::LoginExpired).then_some(false),
+    }
+}
+
+/// YouTube nennt in jeder Antwort, ob die Anfrage angemeldet war („logged_in“: 0 oder 1)
+fn signed_out(response: &serde_json::Value) -> bool {
+    response["responseContext"]["serviceTrackingParams"].as_array().is_some_and(|services| {
+        services
+            .iter()
+            .filter_map(|s| s["params"].as_array())
+            .flatten()
+            .any(|p| p["key"] == "logged_in" && p["value"] == "0")
     })
 }
 
@@ -472,7 +499,12 @@ pub async fn ytm_collection(
             }
         }
     };
-    let mut playlist = playlist.map_err(err)?;
+    let mut playlist = match playlist {
+        Ok(playlist) => playlist,
+        // Eigene Playlists findet YouTube nur mit gültiger Anmeldung
+        Err(_) if ytm.login_marker.exists() && ytm_signed_in(ytm).await == Some(false) => return Err(LOGIN_EXPIRED.into()),
+        Err(e) => return Err(err(e)),
+    };
     playlist.tracks.extend_limit(&query, MAX_TRACKS).await.map_err(err)?;
 
     Ok(YtCollectionDetail {
@@ -702,7 +734,11 @@ async fn yt_request(ytm: &Ytm, endpoint: &str, body: serde_json::Value) -> Resul
         .raw(rustypipe::client::ClientType::DesktopMusic, endpoint, &body)
         .await
         .map_err(err)?;
-    serde_json::from_str(&raw).map_err(err)
+    let response = serde_json::from_str(&raw).map_err(err)?;
+    if signed_out(&response) {
+        return Err(LOGIN_EXPIRED.into());
+    }
+    Ok(response)
 }
 
 fn text_of(value: &serde_json::Value) -> Option<String> {
@@ -797,6 +833,111 @@ pub async fn ytm_add_to_playlist(
     match response["status"].as_str() {
         Some("STATUS_SUCCEEDED") => Ok(()),
         status => Err(format!("YouTube hat das Hinzufügen abgelehnt ({})", status.unwrap_or("unbekannt"))),
+    }
+}
+
+/// Song aus einer eigenen Playlist entfernen. YouTube verlangt dafür die Kennung des Eintrags
+/// (nicht nur die des Videos); sie steht nur in der Playlist selbst.
+pub async fn ytm_remove_from_playlist(ytm: &Ytm, playlist_id: &str, video_id: &str) -> Result<(), String> {
+    let playlist_id = playlist_id.strip_prefix("VL").unwrap_or(playlist_id);
+    let query = ytm.rp.query().authenticated();
+    let entry = playlist_entry(&query, playlist_id, video_id)
+        .await?
+        .ok_or("Der Song wurde in der YouTube-Playlist nicht gefunden")?;
+    let response = yt_request(
+        ytm,
+        "browse/edit_playlist",
+        serde_json::json!({
+            "playlistId": playlist_id,
+            "actions": [{ "action": "ACTION_REMOVE_VIDEO", "setVideoId": entry, "removedVideoId": video_id }],
+        }),
+    )
+    .await?;
+    match response["status"].as_str() {
+        Some("STATUS_SUCCEEDED") => Ok(()),
+        status => Err(format!("YouTube hat das Entfernen abgelehnt ({})", status.unwrap_or("unbekannt"))),
+    }
+}
+
+/// Kennung des ersten Eintrags mit diesem Video; blättert durch lange Playlists
+async fn playlist_entry(
+    query: &rustypipe::client::RustyPipeQuery,
+    playlist_id: &str,
+    video_id: &str,
+) -> Result<Option<String>, String> {
+    let mut body = serde_json::json!({ "browseId": format!("VL{playlist_id}") });
+    // 100 Songs je Seite
+    for _ in 0..MAX_TRACKS.div_ceil(100) {
+        let raw = query.raw(rustypipe::client::ClientType::DesktopMusic, "browse", &body).await.map_err(err)?;
+        let json: serde_json::Value = serde_json::from_str(&raw).map_err(err)?;
+        // Erste Seite: nur die Songliste, nicht die Vorschläge darunter
+        let list = find_key(&json, "musicPlaylistShelfRenderer").unwrap_or(&json);
+        if let Some(entry) = entry_id(list, video_id) {
+            return Ok(Some(entry));
+        }
+        let next = find_key(list, "continuationCommand")
+            .and_then(|c| c["token"].as_str())
+            .or_else(|| find_key(list, "nextContinuationData").and_then(|c| c["continuation"].as_str()));
+        let Some(token) = next else { return Ok(None) };
+        body = serde_json::json!({ "continuation": token });
+    }
+    Ok(None)
+}
+
+/// Erster Wert mit diesem Schlüssel, egal wie tief
+fn find_key<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    match value {
+        serde_json::Value::Object(map) => map.get(key).or_else(|| map.values().find_map(|v| find_key(v, key))),
+        serde_json::Value::Array(list) => list.iter().find_map(|v| find_key(v, key)),
+        _ => None,
+    }
+}
+
+fn entry_id(value: &serde_json::Value, video_id: &str) -> Option<String> {
+    match value {
+        serde_json::Value::Object(map) => {
+            if let Some(data) = map.get("playlistItemData").filter(|d| d["videoId"] == video_id) {
+                if let Some(id) = data["playlistSetVideoId"].as_str() {
+                    return Some(id.to_string());
+                }
+            }
+            map.values().find_map(|v| entry_id(v, video_id))
+        }
+        serde_json::Value::Array(list) => list.iter().find_map(|v| entry_id(v, video_id)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod playlist_entry_tests {
+    use super::*;
+
+    #[test]
+    fn signed_out_is_recognized() {
+        let reply = |value: &str| {
+            serde_json::json!({ "responseContext": { "serviceTrackingParams": [
+                { "service": "CSI", "params": [{ "key": "c", "value": "WEB_REMIX" }] },
+                { "service": "GFEEDBACK", "params": [{ "key": "logged_in", "value": value }] },
+            ] } })
+        };
+        assert!(signed_out(&reply("0")));
+        assert!(!signed_out(&reply("1")));
+        assert!(!signed_out(&serde_json::json!({})));
+        assert_eq!(crate::problem::classify(LOGIN_EXPIRED), crate::problem::Cause::LoginExpired);
+    }
+
+    #[test]
+    fn finds_the_entry_not_the_video() {
+        let page = serde_json::json!({ "contents": [
+            { "row": { "playlistItemData": { "videoId": "a", "playlistSetVideoId": "S1" } } },
+            { "row": { "playlistItemData": { "videoId": "b" } } },
+            { "row": { "playlistItemData": { "videoId": "b", "playlistSetVideoId": "S2" } } },
+            { "row": { "playlistItemData": { "videoId": "b", "playlistSetVideoId": "S3" } } },
+            { "more": { "continuationCommand": { "token": "T" } } },
+        ] });
+        assert_eq!(entry_id(&page, "b").as_deref(), Some("S2"));
+        assert_eq!(entry_id(&page, "c"), None);
+        assert_eq!(find_key(&page, "continuationCommand").unwrap()["token"], "T");
     }
 }
 
@@ -1183,6 +1324,29 @@ mod tests {
     fn t(title: &str, artist: &str) -> YtTrack {
         YtTrack { id: String::new(), title: title.into(), artist: Some(artist.into()), artists: vec![], album: None, album_id: None, duration: 0.0, artwork_url: None, url: String::new(), views: None }
     }
+    /// Eintrag auch hinter der ersten Seite finden (Netz nötig): cargo test -- --ignored playlist_entry_live
+    #[test]
+    #[ignore]
+    fn playlist_entry_live() {
+        let dir = std::env::temp_dir().join("wavely-test-rp");
+        std::fs::create_dir_all(&dir).unwrap();
+        let rp = RustyPipe::builder().storage_dir(&dir).build().unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let id = "PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI";
+        let query = rp.query();
+        let mut list = rt.block_on(query.music_playlist(id)).unwrap();
+        rt.block_on(list.tracks.extend_limit(&query, 1000)).unwrap();
+        let songs = &list.tracks.items;
+        println!("{} Songs", songs.len());
+        assert!(songs.len() > 100);
+        for song in [&songs[0], songs.last().unwrap()] {
+            let entry = rt.block_on(playlist_entry(&query, id, &song.id)).unwrap();
+            println!("{} → {entry:?}", song.id);
+            assert!(entry.is_some());
+        }
+        assert_eq!(rt.block_on(playlist_entry(&query, id, "xxxxxxxxxxx")).unwrap(), None);
+    }
+
     /// Video-Version zum Song (Netz nötig): cargo test -- --ignored video_version_live
     #[test]
     #[ignore]

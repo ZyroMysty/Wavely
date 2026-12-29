@@ -14,6 +14,8 @@ pub struct MenuContext {
     pub queue_index: Option<usize>,
     /// Aus einer Wavely-Playlist geöffnet (Playlist-ID, Eintrag)
     pub playlist: Option<(String, usize)>,
+    /// Aus einer eigenen YouTube-Playlist geöffnet (Playlist-ID)
+    pub yt_playlist: Option<String>,
 }
 
 fn item(id: &str, label: &str, icon: &str, separator: bool, chevron: bool) -> MenuItem {
@@ -97,7 +99,7 @@ impl App {
     /// Track-Menüs für den laufenden Song, am Knopf (`top` = dessen Oberkante, geht nach oben auf)
     pub fn open_playlist_menu(self: &Arc<Self>, x: f32, y: f32, top: f32) {
         let Some(track) = self.state.lock().unwrap().current().cloned() else { return };
-        *self.menu.lock().unwrap() = Some(MenuContext { track, queue_index: None, playlist: None });
+        *self.menu.lock().unwrap() = Some(MenuContext { track, queue_index: None, playlist: None, yt_playlist: None });
         self.show_menu_page("playlists", x, y, top);
     }
 
@@ -188,7 +190,7 @@ impl App {
                     items.push(item("remove-queue", "Aus der Warteschlange entfernen", icon::CLOSE, true, false));
                 }
                 let removable = context.playlist.as_ref().is_some_and(|(pid, index)| self.playlists.lock().unwrap().can_remove(pid, *index));
-                if removable {
+                if removable || context.yt_playlist.is_some() {
                     items.push(item("remove-playlist", "Aus dieser Playlist entfernen", icon::TRASH, true, false));
                 }
             }
@@ -421,6 +423,8 @@ impl App {
             "remove-playlist" => {
                 if let Some((pid, index)) = context.playlist {
                     self.playlist_remove_item(&pid, index);
+                } else if let Some(pid) = context.yt_playlist {
+                    self.youtube_playlist_remove(pid, track);
                 }
             }
             other => {
@@ -589,7 +593,7 @@ impl App {
         self.sync_player();
         let app = self.clone();
         self.rt.spawn(async move {
-            match ytm::ytm_set_like(&app.ytm, track.id.clone(), liked).await {
+            match app.with_yt_login(|| ytm::ytm_set_like(&app.ytm, track.id.clone(), liked)).await {
                 Ok(()) => {
                     let mut songs = app.liked_songs.lock().unwrap();
                     songs.retain(|(id, _)| *id != track.id);
@@ -795,6 +799,53 @@ impl App {
             let a = app.clone();
             let _ = slint::invoke_from_event_loop(move || a.refresh_if_showing(|p| matches!(p, crate::nav::PageKind::Yt(YtPage::Library))));
         });
+    }
+
+    /// Anfrage an das YouTube-Konto. Ist die Anmeldung inzwischen abgelaufen (Google tauscht die
+    /// Cookies regelmäßig aus), wird sie im unsichtbaren Browser erneuert und noch einmal gefragt.
+    pub async fn with_yt_login<T, Fut>(self: &Arc<Self>, request: impl Fn() -> Fut) -> Result<T, String>
+    where
+        Fut: std::future::Future<Output = Result<T, String>>,
+    {
+        let started = std::time::Instant::now();
+        let error = match request().await {
+            Err(e) if crate::problem::classify(&e) == crate::problem::Cause::LoginExpired => e,
+            result => return result,
+        };
+        if self.yt_renew_login(started).await {
+            request().await
+        } else {
+            Err(error)
+        }
+    }
+
+    /// `since`: Beginn der gescheiterten Anfrage – wurde seitdem schon erneuert, reicht das
+    async fn yt_renew_login(self: &Arc<Self>, since: std::time::Instant) -> bool {
+        let mut renewed = self.yt_renewed.lock().await;
+        if renewed.is_some_and(|t| t > since) {
+            return true;
+        }
+        // Beim Start abgelaufen: Dort wurde das Erneuern schon versucht
+        if !self.yt_logged_in.load(Ordering::Relaxed) {
+            return false;
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let app = self.clone();
+        let _ = slint::invoke_from_event_loop(move || app.youtube_refresh(move |ok| drop(tx.send(ok))));
+        let mut ok = rx.await.unwrap_or(false);
+        if !ok {
+            // Vielleicht erneuert yt-dlp die Anmeldung gerade selbst
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            match ytm::ytm_signed_in(&self.ytm).await {
+                Some(true) => ok = true,
+                Some(false) => self.yt_expired(),
+                None => {}
+            }
+        }
+        if ok {
+            *renewed = Some(std::time::Instant::now());
+        }
+        ok
     }
 
     /// Die Anmeldung gilt nicht mehr → Anmelden-Knopf zeigen

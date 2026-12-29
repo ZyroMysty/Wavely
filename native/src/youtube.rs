@@ -67,7 +67,7 @@ pub async fn build(app: &Arc<App>, page: &YtPage, logged_in: bool) -> PageData {
                 p.message("Anmeldung bei YouTube Music wird geprüft…");
                 return p;
             }
-            match ytm::ytm_library(ytm).await {
+            match app.with_yt_login(|| ytm::ytm_library(ytm)).await {
                 Ok(library) => {
                     p.heading("Playlists");
                     // Lieblingssongs zuerst
@@ -117,7 +117,7 @@ pub async fn build(app: &Arc<App>, page: &YtPage, logged_in: bool) -> PageData {
         },
         YtPage::Collection { kind, id, title, art } => {
             let label = if kind == "album" { "Album" } else { "Playlist" };
-            match ytm::ytm_collection(ytm, kind.clone(), id.clone()).await {
+            match app.with_yt_login(|| ytm::ytm_collection(ytm, kind.clone(), id.clone())).await {
                 Ok(detail) => {
                     let count = format!("{} Titel", detail.tracks.len());
                     let subtitle = match &detail.info.subtitle {
