@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Statusleiste -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="24dp" android:height="24dp" android:viewportWidth="900" android:viewportHeight="900">
+    <group android:translateX="-62" android:translateY="-62">
+        <path android:pathData="M290 470 C318 512 336 543 358 543 C414 543 436 350 512 350 C588 350 610 543 666 543 C688 543 706 512 734 470 L734 574 C706 646 688 674 649 674 C590 674 576 482 512 482 C448 482 434 674 375 674 C336 674 318 646 290 574 Z" android:fillColor="#FFFFFFFF" />
+        <path android:pathData="M84,522 a113,113 0 1,0 226,0 a113,113 0 1,0 -226,0 Z" android:fillColor="#FFFFFFFF" />
+        <path android:pathData="M714,522 a113,113 0 1,0 226,0 a113,113 0 1,0 -226,0 Z" android:fillColor="#FFFFFFFF" />
+    </group>
+</vector>

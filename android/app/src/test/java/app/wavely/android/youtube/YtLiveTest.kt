@@ -1,0 +1,90 @@
+package app.wavely.android.youtube
+
+import app.wavely.android.core.Cause
+import app.wavely.android.core.Problem
+import app.wavely.android.core.newHttpClient
+import app.wavely.android.core.store.JsonFiles
+import app.wavely.android.player.ChunkedStream
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+
+/** Gegen das echte YouTube Music, ohne Anmeldung. Nur auf Wunsch: `gradlew testDebugUnitTest -Plive` */
+class YtLiveTest {
+    private val http = newHttpClient()
+    private val login = YtLogin(JsonFiles(Files.createTempDirectory("wavely").toFile()), http) { null }
+    private val music = YtMusic(InnerTube(http) { login.cookies }, login)
+
+    @Before
+    fun onlyOnRequest() = assumeTrue(System.getProperty("wavely.live") == "true")
+
+    @Test
+    fun search() = runBlocking {
+        val r = music.search("Eminem Not Afraid")
+        r.tracks.take(5).forEach(::println)
+        println(r.albums.take(3)); println(r.artists.take(3)); println(r.playlists.take(3))
+        val first = r.tracks.first()
+        assertEquals("Not Afraid", first.title)
+        assertEquals("Eminem", first.artist)
+        assertTrue(first.duration > 200 && first.albumId != null && first.artists.first().id != null && first.artworkUrl != null)
+        assertTrue(r.albums.isNotEmpty() && r.artists.isNotEmpty() && r.playlists.isNotEmpty())
+        println(music.suggestions("emin"))
+    }
+
+    @Test
+    fun artistAndAlbum() = runBlocking {
+        val card = music.search("Daft Punk").artists.first()
+        val a = music.artist(card.id)
+        println("${a.name}: ${a.tracks.size} Songs, ${a.albums.map { it.title }} / ${a.singles.map { it.title }} / ${a.playlists.size} / ${a.similar.map { it.name }} / ${a.allSongsPlaylistId}")
+        println(a.tracks.first())
+        assertTrue(a.tracks.isNotEmpty() && a.albums.isNotEmpty() && a.similar.isNotEmpty())
+        val album = music.album(a.albums.first { it.title.contains("Random") }.id)
+        println(album.info); album.tracks.forEach(::println)
+        assertTrue(album.tracks.size >= 13 && album.tracks.all { it.duration > 0 && it.artist != null && it.artworkUrl != null })
+    }
+
+    @Test
+    fun longPlaylist() = runBlocking {
+        val p = music.playlist("PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI")
+        println("${p.info}: ${p.tracks.size}")
+        assertTrue(p.tracks.size > 100)
+    }
+
+    @Test
+    fun homeAndRadio() = runBlocking {
+        val h = music.home()
+        println("Top ${h.top.map { it.title }}\nTrend ${h.trending.map { it.title }}\n${h.artists}\n${h.newAlbums.take(3)}")
+        assertTrue(h.top.isNotEmpty() && h.newAlbums.isNotEmpty())
+        val radio = music.radio(h.top.first().id)
+        println(radio.take(3))
+        assertTrue(radio.size > 5 && radio.all { it.duration > 0 })
+    }
+
+    @Test
+    fun stream() = runBlocking {
+        val id = music.searchTracks("Eminem Not Afraid").first().id
+        val streams = YtStreams(http) { "high" }
+        println(streams.get(id))
+        // Ein ganzer Song, genau so wie der Player ihn liest
+        val stream = ChunkedStream(http) { refresh -> runBlocking { streams.get(id, refresh) } }
+        val length = stream.open(0)
+        val buffer = ByteArray(64 * 1024)
+        var read = 0L
+        while (true) read += stream.read(buffer, 0, buffer.size).takeIf { it > 0 } ?: break
+        stream.close()
+        println("$read von $length Bytes")
+        assertTrue(length > 1_000_000)
+        assertEquals(length, read)
+    }
+
+    @Test
+    fun unavailable() = runBlocking {
+        val error = runCatching { YtStreams(http) { "high" }.get("AAAAAAAAAAA") }.exceptionOrNull()!!
+        println(error)
+        assertEquals(Cause.UNAVAILABLE, Problem.classify(error))
+    }
+}

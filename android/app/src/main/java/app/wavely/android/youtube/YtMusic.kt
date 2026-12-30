@@ -1,0 +1,343 @@
+package app.wavely.android.youtube
+
+import app.wavely.android.core.Cause
+import app.wavely.android.core.WavelyException
+import app.wavely.android.core.at
+import app.wavely.android.core.find
+import app.wavely.android.core.list
+import app.wavely.android.core.model.ArtistRef
+import app.wavely.android.core.model.Track
+import app.wavely.android.core.str
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+
+/** YouTube Music: Suche, Seiten, Bibliothek und Bearbeiten (wie `native/src/services/ytm.rs`) */
+class YtMusic(private val tube: InnerTube, private val login: YtLogin) {
+    val loggedIn get() = login.state.value == YtLoginState.LOGGED_IN
+
+    // --- Suche -----------------------------------------------------------
+
+    suspend fun search(query: String): YtSearch = coroutineScope {
+        val tracks = async { searchTracks(query) }
+        val albums = async { optional { collections(searchItems(query, ALBUMS)) } }
+        val artists = async { optional { searchItems(query, ARTISTS).filterIsInstance<YtItem.Artist>().map { it.card } } }
+        val playlists = async { optional { collections(searchItems(query, PLAYLISTS)) } }
+        YtSearch(tracks.await(), albums.await().orEmpty(), artists.await().orEmpty(), playlists.await().orEmpty())
+    }
+
+    suspend fun searchTracks(query: String): List<Track> = songs(searchItems(query, TRACKS))
+
+    private suspend fun searchItems(query: String, filter: String): List<YtItem> {
+        val page = tube.request("search") {
+            put("query", query)
+            put("params", filter)
+        }
+        return YtParser.sections(page).filter { it.at("musicShelfRenderer") != null }.flatMap { YtParser.items(YtParser.sectionItems(it)) }
+    }
+
+    suspend fun suggestions(input: String): List<String> {
+        val page = tube.request("music/get_search_suggestions") { put("input", input) }
+        return page.list("contents").flatMap { it.list("searchSuggestionsSectionRenderer", "contents") }
+            .mapNotNull { YtParser.text(it.at("searchSuggestionRenderer", "suggestion")) }
+    }
+
+    // --- Seiten ------------------------------------------------------------
+
+    suspend fun collection(kind: String, id: String): YtCollectionDetail = if (kind == "album") album(id) else playlist(id)
+
+    suspend fun album(id: String): YtCollectionDetail {
+        val page = browse(id)
+        val header = header(page)
+        val title = YtParser.text(header.at("title")) ?: throw notFound("Das Album")
+        val artists = header.list("straplineTextOne", "runs").ifEmpty { header.list("subtitle", "runs") }.mapNotNull { r ->
+            r.str("navigationEndpoint", "browseEndpoint", "browseId")?.takeIf { it.startsWith("UC") }?.let { ArtistRef(it, r.str("text").orEmpty()) }
+        }.ifEmpty { listOfNotNull(YtParser.text(header.at("straplineTextOne"))?.let { ArtistRef(null, it) }) }
+        val info = YtCollection(
+            id = id,
+            kind = "album",
+            title = title,
+            subtitle = artists.joinToString(", ") { it.name }.takeIf { it.isNotEmpty() },
+            artworkUrl = YtParser.thumbnail(header.at("thumbnail")),
+        )
+        val shelf = shelf(page) ?: throw notFound("Das Album")
+        val items = YtParser.items(YtParser.sectionItems(shelf), YtParser.Context(album = info, albumArtists = artists)).filterIsInstance<YtItem.Song>()
+        return YtCollectionDetail(info, withoutVideos(page, items))
+    }
+
+    /** YouTube tauscht in Alben Songs gegen Musikvideos; die Tonspuren stehen in der Album-Playlist */
+    private suspend fun withoutVideos(page: JsonObject, items: List<YtItem.Song>): List<Track> {
+        if (items.none { it.video }) return items.map { it.track }
+        val listId = page.str("microformat", "microformatDataRenderer", "urlCanonical")?.substringAfter("list=", "").orEmpty()
+        if (listId.isEmpty()) return items.map { it.track }
+        val originals = optional {
+            shelf(browse("VL$listId"))?.let { YtParser.items(YtParser.sectionItems(it)).filterIsInstance<YtItem.Song>() }
+        }.orEmpty().filter { !it.video }.associateBy { it.track.title }
+        return items.map { item ->
+            val original = originals[item.track.title].takeIf { item.video }?.track ?: return@map item.track
+            item.track.copy(id = original.id, url = original.url, duration = original.duration.takeIf { it > 0 } ?: item.track.duration)
+        }
+    }
+
+    suspend fun playlist(id: String, limit: Int = MAX_TRACKS): YtCollectionDetail {
+        if (id == LIKED_ID) return login.withLogin { playlistPage(id, true, limit) }
+        // Öffentliche Playlists gehen ohne Anmeldung; private findet YouTube nur mit Anmeldung
+        return try {
+            playlistPage(id, false, limit)
+        } catch (e: WavelyException) {
+            if (!loggedIn || e.reason == Cause.OFFLINE) throw e
+            login.withLogin { playlistPage(id, true, limit) }
+        }
+    }
+
+    private suspend fun playlistPage(id: String, auth: Boolean, limit: Int): YtCollectionDetail {
+        val page = browse("VL$id", auth)
+        val shelf = shelf(page)
+        val header = header(page)
+        val first = shelf?.let(YtParser::sectionItems).orEmpty()
+        val tracks = songs(YtParser.items(first)).toMutableList()
+        val title = YtParser.text(header.at("title"))
+        if (title == null && tracks.isEmpty()) throw notFound("Die Playlist")
+        forEachMore(shelf, auth) { items ->
+            tracks += songs(YtParser.items(items))
+            tracks.size < limit
+        }
+        return YtCollectionDetail(
+            YtCollection(
+                id = id,
+                kind = "playlist",
+                // Album-Playlists („OLAK…“) kommen ohne Kopf
+                title = title ?: tracks.first().album ?: "Playlist",
+                subtitle = header.str("facepile", "avatarStackViewModel", "text", "content") ?: YtParser.text(header.at("straplineTextOne")),
+                artworkUrl = YtParser.thumbnail(header.at("thumbnail")) ?: tracks.firstOrNull()?.artworkUrl,
+                editable = page.find("musicEditablePlaylistDetailHeaderRenderer") != null,
+            ),
+            tracks,
+        )
+    }
+
+    suspend fun artist(id: String): YtArtist {
+        val page = browse(id)
+        val header = page.at("header", "musicImmersiveHeaderRenderer") ?: page.at("header", "musicVisualHeaderRenderer")
+        val name = YtParser.text(header.at("title")) ?: throw notFound("Den Künstler")
+        val self = ArtistRef(id, name)
+        val tracks = mutableListOf<Track>()
+        val all = mutableListOf<YtItem>()
+        var allSongs: String? = null
+        for (section in YtParser.sections(page)) {
+            val shelf = section.at("musicShelfRenderer")
+            if (shelf != null) {
+                tracks += songs(YtParser.items(shelf.list("contents"), YtParser.Context(artist = self)))
+                allSongs = allSongs ?: shelf.str("bottomEndpoint", "browseEndpoint", "browseId")?.takeIf { it.startsWith("VL") }?.removePrefix("VL")
+                continue
+            }
+            val carousel = section.at("musicCarouselShelfRenderer") ?: continue
+            val title = YtParser.text(carousel.at("header", "musicCarouselShelfBasicHeaderRenderer", "title")).orEmpty()
+            all += YtParser.items(carousel.list("contents"), YtParser.Context(artist = self, single = title.contains("Single")))
+        }
+        val collections = collections(all)
+        return YtArtist(
+            id = id,
+            name = name,
+            imageUrl = YtParser.thumbnail(header.at("thumbnail")),
+            description = YtParser.text(header.at("description")),
+            tracks = tracks,
+            albums = collections.filter { it.kind == "album" && !it.single },
+            singles = collections.filter { it.kind == "album" && it.single },
+            playlists = collections.filter { it.kind == "playlist" },
+            similar = all.filterIsInstance<YtItem.Artist>().map { it.card },
+            allSongsPlaylistId = allSongs,
+        )
+    }
+
+    /** „Radio“ zu einem Song: ähnliche Titel, die YouTube Music danach spielen würde */
+    suspend fun radio(videoId: String): List<Track> {
+        val page = tube.request("next") {
+            put("playlistId", "RDAMVM$videoId")
+            put("params", "wAEB8gECeAE%3D")
+            put("enablePersistentPlaylistPanel", true)
+            put("isAudioOnly", true)
+            put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL")
+        }
+        return songs(YtParser.items(page.find("playlistPanelRenderer").list("contents"))).filter { it.id != videoId }
+    }
+
+    /** Charts und Neuerscheinungen für die Startseite (ohne Anmeldung) */
+    suspend fun home(): YtHome = coroutineScope {
+        val albums = async { optional { newAlbums() }.orEmpty() }
+        val charts = tube.request("browse") {
+            put("browseId", "FEmusic_charts")
+            put("params", "sgYPRkVtdXNpY19leHBsb3Jl")
+            putJsonObject("formData") { putJsonArray("selectedValues") { add("DE") } }
+        }
+        val items = YtParser.sections(charts).flatMap { YtParser.items(YtParser.sectionItems(it)) }
+        val lists = collections(items).filter { it.kind == "playlist" }
+        // YouTube liefert die Chart-Songs inzwischen meist nur als Playlist-Verweis
+        val topId = lists.firstOrNull { "100" in it.title }?.id
+        val trendId = lists.firstOrNull { it.id.startsWith("OLAK") || it.title.contains("trend", true) }?.id
+        suspend fun tracks(id: String?) = id?.let { optional { playlist(it, 20).tracks.take(20) } }.orEmpty()
+        val trending = async { tracks(trendId) }
+        YtHome(
+            top = tracks(topId).ifEmpty { songs(items).take(20) },
+            trending = trending.await(),
+            artists = items.filterIsInstance<YtItem.Artist>().map { it.card }.distinctBy { it.id }.take(12),
+            newAlbums = albums.await(),
+        )
+    }
+
+    private suspend fun newAlbums(): List<YtCollection> =
+        collections(YtParser.sections(browse("FEmusic_new_releases_albums")).flatMap { YtParser.items(YtParser.sectionItems(it)) }).take(20)
+
+    // --- Konto -------------------------------------------------------------
+
+    suspend fun account(): YtAccount = login.withLogin {
+        val header = tube.request("account/account_menu", auth = true) {}.find("activeAccountHeaderRenderer")
+        YtAccount(YtParser.text(header.at("accountName")), YtParser.text(header.at("channelHandle")), YtParser.thumbnail(header.at("accountPhoto")))
+    }
+
+    suspend fun library(): YtLibrary = login.withLogin {
+        coroutineScope {
+            val playlists = async { collections(libraryItems(SAVED_PLAYLISTS)) }
+            val albums = async { collections(libraryItems(SAVED_ALBUMS)) }
+            YtLibrary(playlists.await().filter { it.kind == "playlist" }, albums.await().filter { it.kind == "album" })
+        }
+    }
+
+    private suspend fun libraryItems(token: String): List<YtItem> {
+        val out = mutableListOf<YtItem>()
+        var next: String? = token
+        while (next != null && out.size < 500) {
+            val current = next
+            val page = tube.request("browse", auth = true) { put("continuation", current) }
+            val items = YtParser.items(YtParser.continuationItems(page))
+            if (items.isEmpty()) break
+            out += items
+            next = YtParser.continuation(page.at("continuationContents") ?: page.at("onResponseReceivedActions"))
+        }
+        return out
+    }
+
+    /** Alle gelikten Songs (für das Herz-Symbol und Smart Shuffle) */
+    suspend fun likedTracks(): List<Track> = login.withLogin { playlistPage(LIKED_ID, true, 10_000) }.tracks
+
+    suspend fun setLike(videoId: String, liked: Boolean) {
+        login.withLogin {
+            tube.request(if (liked) "like/like" else "like/removelike", auth = true) { putJsonObject("target") { put("videoId", videoId) } }
+        }
+    }
+
+    /** Legt eine neue private Playlist an (optional gleich mit Songs) und gibt ihre ID zurück */
+    suspend fun createPlaylist(title: String, videoIds: List<String> = emptyList()): String = login.withLogin {
+        tube.request("playlist/create", auth = true) {
+            put("title", title)
+            put("description", "")
+            put("privacyStatus", "PRIVATE")
+            if (videoIds.isNotEmpty()) putJsonArray("videoIds") { videoIds.forEach { add(it) } }
+        }.str("playlistId") ?: throw WavelyException(Cause.OTHER, "YouTube hat keine Playlist angelegt")
+    }
+
+    suspend fun addToPlaylist(playlistId: String, videoIds: List<String>) = editPlaylist(playlistId, "das Hinzufügen") {
+        videoIds.map { id ->
+            action {
+                put("action", "ACTION_ADD_VIDEO")
+                put("addedVideoId", id)
+                put("dedupeOption", "DEDUPE_OPTION_SKIP")
+            }
+        }
+    }
+
+    /** YouTube verlangt zum Entfernen die Kennung des Eintrags; sie steht nur in der Playlist selbst */
+    suspend fun removeFromPlaylist(playlistId: String, videoId: String) = editPlaylist(playlistId, "das Entfernen") {
+        val entry = playlistEntry(playlistId, videoId) ?: throw WavelyException(Cause.OTHER, "Der Song wurde in der YouTube-Playlist nicht gefunden")
+        listOf(
+            action {
+                put("action", "ACTION_REMOVE_VIDEO")
+                put("setVideoId", entry)
+                put("removedVideoId", videoId)
+            },
+        )
+    }
+
+    private suspend fun editPlaylist(playlistId: String, what: String, actions: suspend () -> List<JsonAction.() -> Unit>) {
+        login.withLogin {
+            val list = actions()
+            val response = tube.request("browse/edit_playlist", auth = true) {
+                put("playlistId", playlistId.removePrefix("VL"))
+                putJsonArray("actions") { list.forEach { addJsonObject(it) } }
+            }
+            if (response.str("status") != "STATUS_SUCCEEDED") throw WavelyException(Cause.OTHER, "YouTube hat $what abgelehnt")
+        }
+    }
+
+    private suspend fun playlistEntry(playlistId: String, videoId: String): String? {
+        val shelf = shelf(browse("VL" + playlistId.removePrefix("VL"), auth = true))
+        YtParser.entryId(shelf, videoId)?.let { return it }
+        var found: String? = null
+        forEachMore(shelf, auth = true) { items ->
+            found = items.firstNotNullOfOrNull { YtParser.entryId(it, videoId) }
+            found == null
+        }
+        return found
+    }
+
+    // --- Hilfen --------------------------------------------------------------
+
+    private suspend fun browse(id: String, auth: Boolean = false) = tube.request("browse", auth) { put("browseId", id) }
+
+    /** Songliste einer Playlist- oder Albumseite (ohne die Vorschläge darunter) */
+    private fun shelf(page: JsonObject): JsonElement? =
+        YtParser.sections(page).firstOrNull { it.at("musicPlaylistShelfRenderer") != null || it.at("musicShelfRenderer") != null }
+
+    private fun header(page: JsonObject): JsonElement? =
+        page.at("contents", "twoColumnBrowseResultsRenderer", "tabs").find("musicResponsiveHeaderRenderer")
+            ?: page.at("header").find("musicResponsiveHeaderRenderer")
+            ?: page.at("header").find("musicDetailHeaderRenderer")
+
+    /** Weitere Seiten einer Liste laden, solange [use] `true` liefert */
+    private suspend fun forEachMore(shelf: JsonElement?, auth: Boolean, use: (List<JsonElement>) -> Boolean) {
+        var token = shelf?.let { s -> YtParser.continuation(s.find("continuationItemRenderer") ?: s.find("continuations")) }
+        var pages = 0
+        while (token != null && pages++ < MAX_PAGES) {
+            val current = token
+            val page = tube.request("browse", auth) { put("continuation", current) }
+            val items = YtParser.continuationItems(page)
+            if (items.isEmpty() || !use(items)) return
+            token = YtParser.continuation(items.lastOrNull().at("continuationItemRenderer") ?: page.find("continuations"))
+        }
+    }
+
+    private fun songs(items: List<YtItem>) = items.filterIsInstance<YtItem.Song>().map { it.track }
+    private fun collections(items: List<YtItem>) = items.filterIsInstance<YtItem.Collection>().map { it.info }
+    private fun notFound(what: String) = WavelyException(Cause.UNAVAILABLE, "$what gibt es nicht (mehr)")
+
+    /** Nebensache: Klappt sie nicht, bleibt der Bereich leer */
+    private suspend fun <T> optional(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    private companion object {
+        const val MAX_TRACKS = 2000
+        const val MAX_PAGES = 120
+        const val TRACKS = "EgWKAQIIAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D"
+        const val ALBUMS = "EgWKAQIYAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D"
+        const val ARTISTS = "EgWKAQIgAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D"
+        const val PLAYLISTS = "EgeKAQQoADgBahIQAxAEEAkQDhAKEAUQERAQEBU%3D"
+        const val SAVED_ALBUMS = "4qmFsgIoEhRGRW11c2ljX2xpa2VkX2FsYnVtcxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D"
+        const val SAVED_PLAYLISTS = "4qmFsgIrEhdGRW11c2ljX2xpa2VkX3BsYXlsaXN0cxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D"
+    }
+}
+
+private typealias JsonAction = kotlinx.serialization.json.JsonObjectBuilder
+
+private fun action(build: JsonAction.() -> Unit) = build

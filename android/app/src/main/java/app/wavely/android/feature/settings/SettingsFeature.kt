@@ -1,0 +1,113 @@
+package app.wavely.android.feature.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.wavely.android.AppGraph
+import app.wavely.android.BuildConfig
+import app.wavely.android.core.Feature
+import app.wavely.android.core.ProfileEntry
+import app.wavely.android.core.Screen
+import app.wavely.android.core.store.Settings
+import app.wavely.android.core.ui.Icons
+import app.wavely.android.core.ui.ListRow
+import app.wavely.android.core.ui.SectionTitle
+import app.wavely.android.core.ui.TopBar
+import app.wavely.android.core.ui.accents
+import app.wavely.android.core.ui.colors
+import app.wavely.android.core.ui.parseColor
+import app.wavely.android.navigation.Nav
+import app.wavely.android.navigation.Tab
+
+/** Einstellungen. Nur was die App schon kann – Schalter ohne Wirkung gehören nicht hierher. */
+object SettingsFeature : Feature {
+    override val screens = listOf(Screen("settings") { graph, nav, _ -> SettingsScreen(graph, nav) })
+    override val profileEntries = listOf(ProfileEntry("Einstellungen", Icons.Settings, "settings") { "Aussehen und Wiedergabe" })
+}
+
+@Composable
+private fun SettingsScreen(graph: AppGraph, nav: Nav) {
+    val s by graph.settings.state.collectAsStateWithLifecycle()
+    fun set(change: (Settings) -> Settings) = graph.settings.update(change)
+    Column(Modifier.fillMaxSize()) {
+        TopBar("Einstellungen", nav::back)
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            SectionTitle("Aussehen")
+            Choice("Design", listOf("dark" to "Dunkel", "light" to "Hell", "system" to "Wie das Handy"), s.theme) { v -> set { it.copy(theme = v) } }
+            AccentChoice(s.accent) { v -> set { it.copy(accent = v) } }
+            Choice("Startseite beim Öffnen", Tab.entries.map { it.route to it.label }, s.startView.takeIf { v -> Tab.entries.any { it.route == v } } ?: "home") { v -> set { it.copy(startView = v) } }
+
+            SectionTitle("Wiedergabe")
+            Toggle("Autoplay", "Am Ende der Warteschlange mit passender Musik weiterspielen", s.autoplay) { v -> set { it.copy(autoplay = v) } }
+            Toggle("Kluger Zufall", "Künstler abwechseln, kürzlich Gehörtes später", s.smartShuffle) { v -> set { it.copy(smartShuffle = v) } }
+            Choice("Tempo", listOf(0.75f, 1f, 1.25f, 1.5f, 2f).map { it to "${it.toString().removeSuffix(".0").replace('.', ',')}×" }, s.playbackRate) { v -> set { it.copy(playbackRate = v) } }
+            Toggle("Tonhöhe beibehalten", "Stimmen klingen auch bei anderem Tempo normal", s.preservePitch) { v -> set { it.copy(preservePitch = v) } }
+            Choice("Tonqualität", listOf("low" to "Datensparend", "high" to "Hoch"), if (s.streamQuality == "low") "low" else "high") { v -> set { it.copy(streamQuality = v) } }
+
+            SectionTitle("Über Wavely")
+            ListRow(null, "Version", BuildConfig.VERSION_NAME)
+            ListRow(null, "Freie Software", "Wavely für Android nutzt NewPipeExtractor (GPL-3), Media3, Jetpack Compose, Coil und OkHttp.")
+        }
+    }
+}
+
+@Composable
+private fun Toggle(title: String, text: String, on: Boolean, set: (Boolean) -> Unit) =
+    ListRow(null, title, text, onClick = { set(!on) }) { Switch(on, set, Modifier.padding(start = 12.dp)) }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> Choice(title: String, options: List<Pair<T, String>>, selected: T, set: (T) -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(title, color = colors.text, fontSize = 15.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { (value, label) -> FilterChip(value == selected, { set(value) }, { Text(label) }) }
+        }
+    }
+}
+
+private val accentNames = listOf("Pink", "Violett", "Blau", "Türkis", "Grün", "Gelb", "Orange", "Rot")
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AccentChoice(selected: String, set: (String) -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("Akzentfarbe", color = colors.text, fontSize = 15.sp)
+        FlowRow(Modifier.padding(top = 4.dp)) {
+            accents.forEachIndexed { i, hex ->
+                val on = hex.equals(selected, true)
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).clickable { set(hex) }.semantics {
+                        contentDescription = accentNames[i]
+                        this.selected = on
+                    }.then(if (on) Modifier.border(2.dp, colors.text, CircleShape) else Modifier).padding(7.dp)
+                        .background(parseColor(hex) ?: colors.accent, CircleShape),
+                )
+            }
+        }
+    }
+}
