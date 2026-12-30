@@ -252,6 +252,29 @@ class SharedListsTest : SharedScenarios() {
     }
 
     @Test
+    fun lostAnswers() = runBlocking {
+        val id = shareWithBob()
+        cloud.loseAnswer = true
+        bob.store.add(id, listOf(track("c")))
+        assertThrows(Exception::class.java) { runBlocking { bob.lists.sync() } }
+        bob.store.add(id, listOf(track("d")))
+        bob.lists.sync()
+        assertTrue(bob.notices.isEmpty())
+        assertEquals(listOf("a", "b", "c", "d"), bob.titles(id))
+        alice.lists.sync()
+        assertEquals(bob.titles(id), alice.titles(id))
+
+        // Beim Teilen: der zweite Versuch räumt den ersten weg
+        val second = alice.store.create("Zwei", listOf(track("x")))
+        cloud.loseAnswer = true
+        assertThrows(Exception::class.java) { runBlocking { alice.lists.invite(second, bob.me) } }
+        alice.lists.sync()
+        assertEquals(listOf("x"), alice.titles(second))
+        alice.lists.invite(second, bob.me)
+        assertEquals(1, cloud.docs.keys.count { it.startsWith("sharedPlaylists/$second/items/") })
+    }
+
+    @Test
     fun localPathsStayPrivate() = runBlocking {
         val id = shareWithBob()
         val song = Track(Track.LOCAL, "C:\\Musik\\a.mp3", "Eigener", path = "C:\\Musik\\a.mp3")

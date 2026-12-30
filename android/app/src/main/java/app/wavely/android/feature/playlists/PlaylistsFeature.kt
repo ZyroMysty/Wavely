@@ -24,6 +24,7 @@ import app.wavely.android.core.ui.colors
 import app.wavely.android.navigation.Nav
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Wavely-Playlists: Songs aus allen Quellen, auch ohne Konto; mit Konto auf allen Geräten gleich */
 object PlaylistsFeature : Feature {
@@ -52,34 +54,35 @@ object PlaylistsFeature : Feature {
 
 /**
  * [run] ausführen, wenn man angemeldet ist: sobald die App zu sehen ist und Internet hat, danach alle
- * [every] Millisekunden und kurz nach jeder Änderung ([edits]). Was ohne Internet nicht ging, holt der
- * nächste Durchlauf nach.
+ * [every] Millisekunden und kurz nach jeder Änderung ([edits]). Hat es nicht geklappt, kommt der nächste
+ * Versuch früher.
  */
 fun whileOnline(graph: AppGraph, every: Long, what: String, edits: Flow<Unit>, run: suspend (uid: String) -> Unit) {
-    suspend fun once(uid: String) = try {
+    suspend fun works(uid: String) = try {
         withContext(Dispatchers.Default) { run(uid) }
+        true
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         Log.w("Wavely", what, e)
-        Unit
+        false
+    }
+    val edited = Channel<Unit>(Channel.CONFLATED)
+    graph.scope.launch {
+        // Mehrere Änderungen hintereinander zusammen hochladen
+        edits.collectLatest {
+            delay(1500)
+            edited.send(Unit)
+        }
     }
     graph.scope.launch {
         combine(graph.account.session, graph.device.online, graph.device.foreground) { s, online, visible -> s?.uid.takeIf { online && visible } }
             .distinctUntilChanged().collectLatest { uid ->
                 while (uid != null) {
-                    once(uid)
-                    delay(every)
+                    val wait = if (works(uid)) every else minOf(every, 30_000)
+                    withTimeoutOrNull(wait) { edited.receive() }
                 }
             }
-    }
-    graph.scope.launch {
-        edits.collectLatest {
-            // Mehrere Änderungen hintereinander zusammen hochladen
-            delay(1500)
-            val uid = graph.account.session.value?.uid
-            if (uid != null && graph.device.online.value) graph.scope.launch { once(uid) }
-        }
     }
 }
 

@@ -45,6 +45,9 @@ class SharedLists(
     /** Nur übernehmen, solange noch dieselbe Person angemeldet ist */
     private fun apply(me: Member, change: (Playlists) -> Playlists) = store.apply { if (session()?.uid == me.uid) change(it) else it }
 
+    /** Wie [apply], betrifft aber auch die eigenen Playlists in der Cloud: gleich abgleichen */
+    private fun edit(me: Member, change: (Playlists) -> Playlists) = store.edit { if (session()?.uid == me.uid) change(it) else it }
+
     // --- Abgleich -----------------------------------------------------------------------
 
     /** Erst eigene Änderungen hochladen, dann Neues holen; [force] wird auf jeden Fall neu geladen */
@@ -109,6 +112,11 @@ class SharedLists(
                     db.commit(writes)
                 } catch (e: IOException) {
                     if (!refused(e)) throw e
+                    val arrived = if (e.message?.contains("already exists") == true) alreadyThere(id, sent) else emptyList()
+                    if (arrived.isNotEmpty()) {
+                        apply(me) { s -> s.copy(ops = s.ops.minusFirst(arrived)).edit(id) { p -> p.copy(shared = p.shared?.copy(rev = UNLOADED)) } }
+                        return flush(me)
+                    }
                     Log.w("Wavely", "Gemeinsame Playlist: Änderung abgelehnt", e)
                     notice("Die Änderung an „${store.value[id]?.name.orEmpty()}“ ging nicht – die Playlist wird neu geladen.")
                     rev = { UNLOADED }
@@ -117,6 +125,12 @@ class SharedLists(
                 apply(me) { s -> s.copy(ops = s.ops.minusFirst(sent)).edit(id) { p -> p.copy(shared = p.shared?.let { it.copy(rev = rev(it.rev)) }) } }
             }
         }
+    }
+
+    /** Songs, die beim letzten Versuch doch angekommen sind (nur die Antwort ging verloren) */
+    private suspend fun alreadyThere(id: String, ops: List<SharedOp>): List<SharedOp> {
+        val there = SharedCloud.items(db, id).mapTo(HashSet()) { it.id }
+        return ops.filter { it is SharedOp.Add && it.item.id in there }
     }
 
     // --- Aktionen -----------------------------------------------------------------------
@@ -161,8 +175,8 @@ class SharedLists(
             withContext(NonCancellable) { runCatching { SharedCloud.deleteAll(db, p.id) } }
             throw e
         }
-        apply(me) { s ->
-            val here = s[p.id] ?: return@apply s
+        edit(me) { s ->
+            val here = s[p.id] ?: return@edit s
             // Während des Hochladens hier geändert: als Änderungen nachreichen
             val byId = uploaded.associateBy { it.id }
             val ops = mutableListOf<SharedOp>()
@@ -202,10 +216,10 @@ class SharedLists(
         if (!delete) flush(me)
         val items = if (delete) emptyList() else SharedCloud.items(db, id)
         SharedCloud.deleteAll(db, id)
-        apply(me) { s ->
+        edit(me) { s ->
             val ops = s.ops.filter { it.playlist != id }
-            val here = s[id] ?: return@apply s.copy(ops = ops)
-            if (delete) return@apply s.delete(id, now()).copy(ops = ops)
+            val here = s[id] ?: return@edit s.copy(ops = ops)
+            if (delete) return@edit s.delete(id, now()).copy(ops = ops)
             s.setSharedItems(id, withLocalFiles(items, here), 0, now()).edit(id) { p ->
                 p.copy(shared = null, updatedAt = p.touched(now()), items = p.items.map { it.copy(addedBy = "", addedByName = "", pos = 0.0) })
             }.copy(ops = ops, deleted = s.deleted - id)

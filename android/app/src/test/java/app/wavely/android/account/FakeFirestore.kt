@@ -27,6 +27,9 @@ class FakeFirestore : AutoCloseable {
     /** Antwortet mit diesem Fehler, statt zu arbeiten */
     var failWith: Int? = null
 
+    /** Die nächste Änderung kommt an, aber die Antwort geht verloren */
+    var loseAnswer = false
+
     /** Änderungen an diesen Pfaden ablehnen (wie die Regeln) */
     var refuse: (path: String) -> Boolean = { false }
 
@@ -48,7 +51,7 @@ class FakeFirestore : AutoCloseable {
         val path = r.target.substringAfter("/(default)/").substringBefore('?')
         val at = path.removePrefix("documents").trimStart('/')
         return when {
-            path == "documents:commit" -> commit(json(r).list("writes"))
+            path == "documents:commit" -> commit(json(r).list("writes")).let { if (loseAnswer) MockResponse(503, body = "{}").also { loseAnswer = false } else it }
             path.endsWith(":runQuery") -> {
                 val query = json(r).at("structuredQuery")
                 val filter = query.at("where", "fieldFilter")
@@ -87,7 +90,8 @@ class FakeFirestore : AutoCloseable {
             val old = if (path in next) next[path] else docs[path]
             val exists = w.str("currentDocument", "exists")
             if (exists != null && exists != (old != null).toString()) {
-                return MockResponse(if (exists == "true") 404 else 409, body = """{"error":{"message":"No document to update"}}""")
+                return if (exists == "true") MockResponse(404, body = """{"error":{"message":"No document to update"}}""")
+                else MockResponse(409, body = """{"error":{"message":"Document already exists"}}""")
             }
             if (w.at("delete") != null) {
                 next[path] = null
