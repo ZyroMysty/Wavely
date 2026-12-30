@@ -68,7 +68,8 @@ class SimPlayer(scope: CoroutineScope, var loadMs: Long, var jumpMs: Long = 40, 
             starts.tryEmit(Unit)
         }
         position += seconds * (speed ?: 1f)
-        if (position < duration) return
+        // Länge 0 = unbekannt
+        if (duration == 0.0 || position < duration) return
         position = duration
         if (following || queue.nextIndex() == null) playing = false else go(queue.nextIndex()!!, 0.0, 0)
     }

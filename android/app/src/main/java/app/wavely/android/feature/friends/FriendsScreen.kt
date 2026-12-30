@@ -335,7 +335,7 @@ private fun FriendRow(name: String, status: String, online: Boolean, listening: 
         Avatar(name, online = online)
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(name, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(status, color = if (listening) colors.accent else colors.textDim, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(status, color = if (listening) colors.accent else colors.textDim, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         More()
     }

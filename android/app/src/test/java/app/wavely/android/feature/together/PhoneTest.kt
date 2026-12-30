@@ -18,7 +18,7 @@ class PhoneTest : RoomTest() {
 
     @Test
     fun hostForPhone() = runBlocking {
-        assumeTrue(file != null && rtdbUrl != null)
+        assumeTrue(file != null && rtdbUrl != null && System.getenv("WAVELY_TEST_ROOM") == null)
         val log = File(file!!)
         val host = Device("Hanna", 0, 100)
         val list = listOf("dQw4w9WgXcQ" to 213.0, "9bZkp7q19f0" to 252.0, "kJQP7kiw5Fk" to 282.0).map { (id, d) -> Track(Track.YOUTUBE, id, "Song $id", "Test", duration = d) }
@@ -37,6 +37,25 @@ class PhoneTest : RoomTest() {
             delay(500)
         }
         assertClosed(host)
+    }
+
+    /** Umgekehrt: tritt eine halbe Minute dem Raum `WAVELY_TEST_ROOM` bei, den die App geöffnet hat */
+    @Test
+    fun memberForPhone() = runBlocking {
+        val code = System.getenv("WAVELY_TEST_ROOM")
+        assumeTrue(file != null && rtdbUrl != null && code != null)
+        val log = File(file!!)
+        val max = Device("Max", 0, 300)
+        ui { max.together.join(code!!) }
+        until("dabei: ${max.shown}") { max.room?.connected == true }
+        log.writeText("")
+        for (tick in 0 until 70) {
+            if (tick == 20) ui { max.player.press(PlayerCommand.Add(listOf(Track(Track.YOUTUBE, "kJQP7kiw5Fk", "Despacito", "Luis Fonsi", duration = 282.0)), true)) }
+            ui { log.appendText("server=${max.room!!.clock.server()} pos=${max.player.position} playing=${max.player.sounding} song=${max.player.current?.id}\n") }
+            delay(500)
+        }
+        ui { max.together.leave() }
+        until("weg") { max.room == null }
     }
 
     private suspend fun assertClosed(host: Device) {

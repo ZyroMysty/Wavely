@@ -19,6 +19,10 @@ gradlew assembleRelease               # verkleinert, noch nicht signiert
 gradlew installDebug
 ```
 
+Freunde und „Zusammen hören“ laufen in den Tests gegen nachgestellte Server. Gegen die Firebase-Emulatoren mit den Regeln
+aus `../firebase`: `WAVELY_TEST_FIRESTORE=http://127.0.0.1:8189/v1` und `WAVELY_TEST_RTDB=http://127.0.0.1:9189` setzen.
+Der Debug-Bau kann dieselben Emulatoren ohne Konto benutzen (`TestServerReceiver`), `PhoneTest` ist dazu die Gegenstelle.
+
 Der Release-Bau ist nicht signiert: Einen Signaturschlüssel gibt es noch nicht, und er gehört nicht ins
 Repo (`*.jks`, `*.keystore` und `keystore.properties` sind ausgeschlossen). Wer R8-Regeln oder
 Bibliotheken ändert, muss den Release-Bau auch einmal starten – was R8 wegwirft, fällt erst dann auf.
@@ -70,10 +74,16 @@ Noch leer:
 | `feature/lyrics` | `services/lyrics.rs` | `playerPanel`, `graph.player.position` |
 | `feature/recap` | `recap.rs` | `PlayerEvent.Finished` → `plays.jsonl` |
 | `feature/points` | `points.rs` | `PlayerEvent.Progress`/`Finished`, `account.firestore` |
-| `feature/friends` | `friends.rs` | `account.firestore`, `PlayerEvent.Started` |
-| `feature/together` | `together.rs` | `player.interceptor`, `player.direct { }`, `player.followsOther` |
 | `feature/sharedplaylists` | `shared.rs` | `account.firestore` |
 | `feature/sync` | `../docs/geraete-abgleich.md` | `settings.changes`/`applyRemote`, `graph.history`, `player.events` |
+
+Fertig, mit Anschlüssen für die anderen:
+
+- `feature/friends` (`friends.rs`, `spam.rs`): `FriendsFeature.service` mit `list` (Freundesliste), `sent` (Song oder
+  Playlist kam bei einem Freund an), `savePlaylist`, `answerShared`, `send`; Freund auswählen mit `FriendsFeature.pickFriend`.
+- `feature/together` (`together.rs`, `rtdb.rs`): `TogetherFeature.service.withOthers()` (gerade mit anderen im Raum), `room`.
+  Datenformat und Rechnungen in `Protocol.kt` müssen zum PC passen. Der Gastgeber meldet seinen Stand, Mitglieder
+  (`GuestRoom`) folgen ihm und schalten nie selbst weiter.
 
 Hängt eine Funktion von einer anderen ab: gemeinsam hören braucht die Freundesliste, der Rückblick und die
 Punkte zählen dieselben gehörten Songs (`plays.jsonl`), der Abgleich überträgt sie.
@@ -97,6 +107,8 @@ Punkte zählen dieselben gehörten Songs (`plays.jsonl`), der Abgleich überträ
 
 ## Bekannte Lücken
 
+- Keine Nachrichten von Freunden, solange die App zu ist (dafür bräuchte es Push-Nachrichten).
+- „Zusammen hören“: Ist lange Pause und der Bildschirm aus, schläft das Handy ein und verbindet sich erst beim Öffnen neu.
 - Songs „ab 18“ und Premium-Qualität gehen noch nicht (dafür müsste die Stream-Anfrage angemeldet sein).
 - Noch ohne Wirkung und deshalb nicht in den Einstellungen: `normalize`, `hideAiSongs`, `syncYouTubeHistory`, `errorReports`.
 - Startseite: Tagesmixe, Stimmungen und Neues von deinen Künstlern fehlen (`native/src/home.rs`).
