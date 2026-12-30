@@ -72,6 +72,7 @@ import app.wavely.android.core.ui.SectionTitle
 import app.wavely.android.core.ui.TopBar
 import app.wavely.android.core.ui.colors
 import app.wavely.android.core.ui.listPadding
+import app.wavely.android.feature.together.TogetherFeature
 import app.wavely.android.navigation.Nav
 import app.wavely.android.player.PlayQueue
 import kotlinx.coroutines.delay
@@ -85,14 +86,14 @@ private class Sheet(val title: String, val subtitle: String?, val actions: List<
 @Composable
 fun FriendsScreen(graph: AppGraph, nav: Nav, friends: Friends) {
     val s by friends.state.collectAsStateWithLifecycle()
-    val session by graph.account.session.collectAsStateWithLifecycle()
+    val session by friends.login.collectAsStateWithLifecycle()
     val settings by graph.settings.state.collectAsStateWithLifecycle()
     val player by graph.player.state.collectAsStateWithLifecycle()
     var adding by rememberSaveable { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
 
     Column(Modifier.fillMaxSize()) {
-        val signedIn = session != null || s.loaded
+        val signedIn = session != null
         TopBar("Freunde", nav::back) {
             if (signedIn) IconButton(friends::refresh) { Icon(Icons.Refresh, "Aktualisieren", tint = colors.text) }
         }
@@ -152,7 +153,7 @@ fun FriendsScreen(graph: AppGraph, nav: Nav, friends: Friends) {
 
             if (s.friends.isNotEmpty() && s.scores.isNotEmpty() && settings.modules["points"] != false) {
                 item(key = "ranking") { SectionTitle("Rangliste · diese Woche") }
-                val me = session?.uid ?: ME_IN_DEMO
+                val me = session?.uid.orEmpty()
                 items(ranking(me, s.friends, s.scores, weekKey()), key = { "rank-${it.me}-${it.place}-${it.name}" }) { RankRow(it) }
             }
 
@@ -180,9 +181,6 @@ fun FriendsScreen(graph: AppGraph, nav: Nav, friends: Friends) {
     if (adding) AddDialog({ adding = false }) { friends.add(it) }
     sheet?.let { ActionSheet(it.title, it.subtitle, it.actions) { sheet = null } }
 }
-
-/** Nur für die Beispieldaten im Debug-Bau */
-internal const val ME_IN_DEMO = "me"
 
 /** Aktuelle Zeit für „vor 5 Min.“, läuft mit */
 @Composable
@@ -212,8 +210,11 @@ private fun sorted(s: FriendsState, now: Long): List<Friend> = s.friends.sortedW
 // --- Aktionen --------------------------------------------------------------------------
 
 private fun friendActions(graph: AppGraph, friends: Friends, f: Friend, a: Activity?, current: Track?) = buildList {
-    a?.track?.let { t -> add(SheetAction("Song übernehmen (an derselben Stelle)", Icons.Headphones) { playShared(graph, listOf(t), a.livePosition(System.currentTimeMillis())) }) }
+    val together = TogetherFeature.enabled(graph)
+    a?.room?.takeIf { together }?.let { room -> add(SheetAction("Mithören (Zusammen hören)", Icons.Headphones) { TogetherFeature.service.join(room) }) }
+    a?.track?.let { t -> add(SheetAction("Song übernehmen (an derselben Stelle)", Icons.Play) { playShared(graph, listOf(t), a.livePosition(System.currentTimeMillis())) }) }
     if (current != null) add(SheetAction("Meinen laufenden Song schicken", Icons.Share) { friends.sendTrack(f.uid, current) })
+    if (together) add(SheetAction("Zum Zusammenhören einladen", Icons.Group) { TogetherFeature.invite(f.uid) })
     add(SheetAction("Freund entfernen", Icons.Trash) { friends.remove(f.uid) })
     add(SheetAction("Blockieren", Icons.Close) { friends.block(f.uid) })
 }
@@ -226,11 +227,18 @@ private fun messageRow(m: Message, friends: Friends): MessageRow? = when (m.kind
     "playlist" -> m.playlist?.let { p ->
         MessageRow(Icons.Queue, "Playlist „${p.name}“ (${p.tracks.size} ${if (p.tracks.size == 1) "Song" else "Songs"})", "${m.fromName} hat dir eine Playlist geschickt")
     }
+    "invite" -> m.room?.let { MessageRow(Icons.Headphones, "${m.fromName} lädt dich zum Zusammen hören ein", "Einladung") }
     "shared" -> m.shared?.takeIf { friends.answerShared != null }?.let { (_, name) -> MessageRow(Icons.PlaylistAdd, "${m.fromName} lädt dich zur gemeinsamen Playlist „$name“ ein", "Ihr bearbeitet sie zusammen") }
     else -> null
 }
 
 private fun messageActions(graph: AppGraph, friends: Friends, m: Message) = buildList {
+    m.room?.takeIf { m.kind == "invite" }?.let { room ->
+        add(SheetAction("Beitreten", Icons.Headphones) {
+            TogetherFeature.service.join(room)
+            friends.forget(m.id)
+        })
+    }
     val tracks = m.track?.let(::listOf) ?: m.playlist?.tracks.orEmpty()
     if (tracks.isNotEmpty()) add(SheetAction("Abspielen", Icons.Play) { playShared(graph, tracks) })
     m.track?.let { t ->
@@ -307,7 +315,7 @@ private fun RequestRow(m: Message, now: Long, friends: Friends, open: (Sheet) ->
             Avatar(m.fromName)
             Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                 Text(m.fromName, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("Möchte mit dir befreundet sein · ${ago(m.at, now)}", color = colors.textDim, fontSize = 13.sp)
+                Text("Möchte mit dir befreundet sein · ${ago(m.at, now)}", color = colors.textDim, fontSize = 13.sp, lineHeight = 18.sp)
             }
             IconButton({ open(Sheet(m.fromName, null, listOf(SheetAction("Blockieren", Icons.Close) { friends.block(m.from) }))) }) { More() }
         }

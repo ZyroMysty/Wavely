@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Nur im Debug-Bau: Testserver auf dem eigenen Rechner (http://10.0.2.2) -->
+    <application android:networkSecurityConfig="@xml/debug_network">
+
+        <!-- DUMP hat nur adb, keine andere App -->
+        <receiver
+            android:name=".debug.TestServerReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+    </application>
+</manifest>

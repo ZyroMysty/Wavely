@@ -81,7 +81,7 @@ data class NowPlaying(val track: Track?, val playing: Boolean, val position: Dou
  * Musik ruht alles ([awake]). Nur im UI-Thread benutzen.
  */
 class Friends(
-    private val login: StateFlow<Session?>,
+    val login: StateFlow<Session?>,
     private val db: Firestore,
     private val files: JsonFiles,
     private val settings: SettingsStore,
@@ -545,13 +545,6 @@ class Friends(
     fun forget(id: String) {
         _state.update { s -> s.copy(inbox = s.inbox.filter { it.id != id }) }
         scope.launch { attempt { db.commit(Write.delete("inbox/$id")) } }
-    }
-
-    /** Nur zum Ansehen mit Beispieldaten (Debug-Bau) */
-    internal fun show(state: FriendsState) {
-        _state.value = state
-        activityAt = Long.MAX_VALUE / 2
-        scoresAt = activityAt
     }
 
     // --- Hilfen -------------------------------------------------------------------------
