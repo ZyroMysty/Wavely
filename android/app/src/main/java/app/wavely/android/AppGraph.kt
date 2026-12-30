@@ -8,6 +8,7 @@ import app.wavely.android.core.model.Track
 import app.wavely.android.core.newHttpClient
 import app.wavely.android.core.store.History
 import app.wavely.android.core.store.JsonFiles
+import app.wavely.android.core.store.PlayLog
 import app.wavely.android.core.store.SettingsStore
 import app.wavely.android.player.AudioSource
 import app.wavely.android.player.PlayerController
@@ -43,6 +44,7 @@ class AppGraph(val app: Application) {
     val settings = SettingsStore(files)
     val messages = Messages()
     val history = History(files, scope, Dispatchers.IO)
+    val plays = PlayLog(files)
 
     val ytLogin = YtLogin(files, http) { WebLogin.refresh(app) }
     val youtube = YtMusic(InnerTube(http) { ytLogin.cookies }, ytLogin)
@@ -73,7 +75,7 @@ class AppGraph(val app: Application) {
         track.path?.let(::File)?.takeIf { it.exists() } ?: features.firstNotNullOfOrNull { it.localFile(this, track) }
 
     /** Eigene Datei, sonst YouTube – andere Dienste über den passenden YouTube-Song */
-    private suspend fun audioSource(track: Track): AudioSource {
+    suspend fun audioSource(track: Track): AudioSource {
         localFile(track)?.let { return AudioSource.LocalFile(it) }
         val id = matches.videoId(track)
         return AudioSource.Stream { refresh -> streams.get(id, refresh) }

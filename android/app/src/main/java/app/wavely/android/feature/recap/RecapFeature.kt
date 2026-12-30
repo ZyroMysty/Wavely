@@ -1,9 +1,18 @@
 package app.wavely.android.feature.recap
 
+import app.wavely.android.AppGraph
 import app.wavely.android.core.Feature
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
-/**
- * Noch leer: Rückblick und Hörstatistik. Vorlage: `native/src/recap.rs`, `story.rs`, `story_stats.rs`.
- * Anschlüsse: in [start] `graph.player.events` (`Finished` → `stats/plays.jsonl`), [profileEntries], eigene Seite.
- */
-object RecapFeature : Feature
+/** Hörstatistik (`graph.plays`) und Rückblick, nach `native/src/recap.rs` und `story.rs` */
+object RecapFeature : Feature {
+    lateinit var recorder: PlayRecorder
+        private set
+
+    override fun start(graph: AppGraph) {
+        recorder = PlayRecorder(graph.files, graph.plays, graph.scope, Dispatchers.IO)
+        recorder.recover()
+        graph.scope.launch { graph.player.events.collect(recorder::handle) }
+    }
+}

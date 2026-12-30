@@ -26,6 +26,15 @@ class History(private val files: JsonFiles, private val scope: CoroutineScope, p
         scope.launch(io) { files.write(FILE, _entries.value) }
     }
 
+    /** Auf anderen Geräten Gehörtes einsortieren */
+    fun merge(other: List<HistoryEntry>) {
+        if (other.isEmpty()) return
+        _entries.update { mine ->
+            (mine + other).distinctBy { it.playedAt to it.track.id }.sortedByDescending { it.playedAt }.take(MAX)
+        }
+        scope.launch(io) { files.write(FILE, _entries.value) }
+    }
+
     companion object {
         private const val FILE = "history.json"
         const val MAX = 300
