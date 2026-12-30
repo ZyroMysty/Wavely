@@ -30,6 +30,9 @@ interface Feature {
     /** Zusätzlicher Reiter in der großen Player-Ansicht (neben der Warteschlange), z. B. Songtext */
     val playerPanel: PlayerPanel? get() = null
 
+    /** Hinweis über dem Mini-Player, auf allen Seiten (zeigt nichts, solange es nichts zu sagen gibt) */
+    val banner: (@Composable (graph: AppGraph, nav: Nav) -> Unit)? get() = null
+
     /** Abschnitt auf der Startseite */
     val homeSection: (@Composable (graph: AppGraph, nav: Nav) -> Unit)? get() = null
 }

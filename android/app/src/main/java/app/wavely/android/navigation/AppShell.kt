@@ -135,7 +135,10 @@ fun AppShell(graph: AppGraph, openPlayerRequest: Int) {
             Column(Modifier.weight(1f)) {
                 Column(Modifier.weight(1f).then(if (bottomBar) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else if (typing) Modifier else Modifier.navigationBarsPadding())) {
                     pages(Modifier.weight(1f))
-                    if (!typing) mini()
+                    if (!typing) {
+                        features.forEach { it.banner?.invoke(graph, nav) }
+                        mini()
+                    }
                 }
                 if (bottomBar) {
                     NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {

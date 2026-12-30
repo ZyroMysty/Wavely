@@ -53,7 +53,7 @@ object Problem {
             if (e is WavelyException) return e.reason
             when (e) {
                 is java.net.UnknownHostException, is java.net.ConnectException, is java.net.SocketException,
-                is java.net.SocketTimeoutException, is javax.net.ssl.SSLException -> return Cause.OFFLINE
+                is java.net.SocketTimeoutException, is javax.net.ssl.SSLException, is java.io.EOFException -> return Cause.OFFLINE
             }
             e = e.cause
         }
