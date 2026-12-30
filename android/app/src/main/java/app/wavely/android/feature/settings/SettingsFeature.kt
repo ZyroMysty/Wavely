@@ -68,6 +68,12 @@ private fun SettingsScreen(graph: AppGraph, nav: Nav) {
             Toggle("Tonhöhe beibehalten", "Stimmen klingen auch bei anderem Tempo normal", s.preservePitch) { v -> set { it.copy(preservePitch = v) } }
             Choice("Tonqualität", listOf("low" to "Datensparend", "high" to "Hoch"), if (s.streamQuality == "low") "low" else "high") { v -> set { it.copy(streamQuality = v) } }
 
+            SectionTitle("Doppelte Songs")
+            Toggle("Doppelte Songs erkennen", "Hinweis, wenn derselbe Song (auch aus einer anderen Quelle) schon in der Playlist ist", s.detectDuplicates) { v -> set { it.copy(detectDuplicates = v) } }
+            if (s.detectDuplicates) {
+                Toggle("Doppelte zusammenfassen", "Gleiche Songs in Wavely-Playlists nur einmal zeigen", s.mergeDuplicates) { v -> set { it.copy(mergeDuplicates = v) } }
+            }
+
             SectionTitle("Über Wavely")
             ListRow(null, "Version", BuildConfig.VERSION_NAME)
             ListRow(null, "Freie Software", "Wavely für Android nutzt NewPipeExtractor (GPL-3), Media3, Jetpack Compose, Coil und OkHttp.")

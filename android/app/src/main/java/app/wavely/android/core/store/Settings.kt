@@ -51,6 +51,8 @@ data class Settings(
     /** "low" | "high" | "premium" */
     val streamQuality: String = "high",
     val downloadQuality: String = "high",
+    /** Offline-Songs nur im WLAN laden (gibt es am PC nicht) */
+    val downloadWifiOnly: Boolean = true,
     val errorReports: Boolean = true,
 )
 

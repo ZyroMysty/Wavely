@@ -64,7 +64,7 @@ fun TrackMenuSheet(graph: AppGraph, nav: Nav, menu: TrackMenu) {
             val on = track.id in liked
             add(TrackAction(if (on) "Gefällt mir nicht mehr" else "Gefällt mir", if (on) Icons.Heart else Icons.HeartOutline) { graph.likes.toggle(track) })
         }
-        if (graph.youtube.loggedIn) add(TrackAction("Zu YouTube-Playlist hinzufügen", Icons.PlaylistAdd) { it.pickPlaylist(listOf(track)) })
+        add(TrackAction("Zu Playlist hinzufügen", Icons.PlaylistAdd) { it.pickPlaylist(listOf(track)) })
         if (track.source != Track.LOCAL) add(TrackAction("Radio starten", Icons.Radio) { startRadio(graph, track) })
         features.forEach { addAll(it.trackActions(graph, track)) }
         track.artists.filter { it.id != null }.take(3).forEach { a -> add(TrackAction("Zu ${a.name}", Icons.Person) { it.artist(a.id!!) }) }

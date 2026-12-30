@@ -8,6 +8,7 @@ import app.wavely.android.feature.home.HomeFeature
 import app.wavely.android.feature.library.LibraryFeature
 import app.wavely.android.feature.lyrics.LyricsFeature
 import app.wavely.android.feature.offline.OfflineFeature
+import app.wavely.android.feature.playlists.PlaylistsFeature
 import app.wavely.android.feature.points.PointsFeature
 import app.wavely.android.feature.profile.ProfileFeature
 import app.wavely.android.feature.recap.RecapFeature
@@ -24,9 +25,9 @@ import app.wavely.android.youtube.YouTubeFeature
  */
 val features: List<Feature> = listOf(
     HomeFeature, SearchFeature, LibraryFeature, ProfileFeature, BrowseFeature,
-    AccountFeature, YouTubeFeature,
-    // Noch leer: Freunde, gemeinsam hören, gemeinsame Playlists, Songtexte, Offline
-    FriendsFeature, TogetherFeature, SharedPlaylistsFeature, PointsFeature, RecapFeature,
+    AccountFeature, YouTubeFeature, PlaylistsFeature,
+    // Punkte vor allem, was welche vergibt
+    PointsFeature, RecapFeature, FriendsFeature, TogetherFeature, SharedPlaylistsFeature,
     LyricsFeature, OfflineFeature, SyncFeature,
     SettingsFeature,
 )

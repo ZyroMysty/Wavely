@@ -22,6 +22,10 @@ gradlew installDebug
 Freunde und „Zusammen hören“ laufen in den Tests gegen nachgestellte Server. Gegen die Firebase-Emulatoren mit den Regeln
 aus `../firebase`: `WAVELY_TEST_FIRESTORE=http://127.0.0.1:8189/v1` und `WAVELY_TEST_RTDB=http://127.0.0.1:9189` setzen.
 Der Debug-Bau kann dieselben Emulatoren ohne Konto benutzen (`TestServerReceiver`), `PhoneTest` ist dazu die Gegenstelle.
+Die Abläufe gemeinsamer Playlists laufen auch gegen den Firestore-Emulator mit den echten Regeln aus
+`../firebase/firestore.rules`. Dazu den Emulator starten (`java -jar cloud-firestore-emulator-….jar --host
+127.0.0.1 --port 8095`, von den Firebase-Werkzeugen heruntergeladen nach `~/.cache/firebase/emulators`) und
+`WAVELY_FIRESTORE_EMULATOR=127.0.0.1:8095` setzen; ohne wird `SharedRulesTest` übersprungen.
 
 Der Release-Bau ist nicht signiert: Einen Signaturschlüssel gibt es noch nicht, und er gehört nicht ins
 Repo (`*.jks`, `*.keystore` und `keystore.properties` sind ausgeschlossen). Wer R8-Regeln oder
@@ -48,7 +52,13 @@ Alles unter `app/src/main/java/app/wavely/android/`:
 | `player/ui/` | Mini-Player, große Ansicht, Warteschlange |
 | `youtube/` | InnerTube-Anfragen, Auswertung, Anmeldung, Stream-Adressen, Likes, eigene Playlists |
 | `account/` | Wavely-Konto und `Firestore` (lesen, abfragen, `commit`) |
+| `feature/playlists/` | Wavely-Playlists: `Playlists` (reine Logik), `PlaylistStore`, `PlaylistSync`, doppelte Songs, Sortierung |
+| `feature/sharedplaylists/` | gemeinsame Playlists: `SharedCloud` (Dokumente), `SharedLists` (Abgleich, Aktionen), `FriendLink` (Anschluss an die Freunde) |
+| `feature/offline/` | Offline-Songs: `Offline` (Verzeichnis, Dateien), `Downloader`, `OfflineWorker` (WorkManager), Cover ohne Internet |
 | `feature/…` | je Funktion ein Paket |
+
+Internet, WLAN und „App ist zu sehen“ stehen in `graph.device`; `whileOnline` (in `PlaylistsFeature.kt`)
+lässt einen Abgleich regelmäßig und nach Änderungen laufen.
 
 ### Eine Funktion ausbauen
 
@@ -71,7 +81,6 @@ Noch leer:
 
 | Paket | Vorbild am PC | Anknüpfpunkte |
 | --- | --- | --- |
-| `feature/offline` | `offline.rs` | `localFile`, `graph.streams`, `ChunkedStream`, Einstellung `downloadQuality` |
 | `feature/lyrics` | `services/lyrics.rs` | `playerPanel`, `graph.player.position` |
 | `feature/friends` | `friends.rs` | `account.firestore`, `PlayerEvent.Started` |
 | `feature/together` | `together.rs` | `player.interceptor`, `player.direct { }`, `player.followsOther` |
@@ -103,6 +112,7 @@ Fertig, mit Anschlüssen für die anderen:
 - `feature/together` (`together.rs`, `rtdb.rs`): `TogetherFeature.service.withOthers()` (gerade mit anderen im Raum), `room`.
   Datenformat und Rechnungen in `Protocol.kt` müssen zum PC passen. Der Gastgeber meldet seinen Stand, Mitglieder
   (`GuestRoom`) folgen ihm und schalten nie selbst weiter.
+| `feature/sync` | `../docs/geraete-abgleich.md` | `settings.changes`/`applyRemote`, `graph.history`, `player.events` |
 
 Hängt eine Funktion von einer anderen ab: gemeinsam hören braucht die Freundesliste, der Rückblick und die
 Punkte zählen dieselben gehörten Songs (`plays.jsonl`), der Abgleich überträgt sie.
@@ -131,4 +141,5 @@ Punkte zählen dieselben gehörten Songs (`plays.jsonl`), der Abgleich überträ
 - Songs „ab 18“ und Premium-Qualität gehen noch nicht (dafür müsste die Stream-Anfrage angemeldet sein).
 - Noch ohne Wirkung und deshalb nicht in den Einstellungen: `normalize`, `hideAiSongs`, `syncYouTubeHistory`, `errorReports`.
 - Startseite: Tagesmixe, Stimmungen und Neues von deinen Künstlern fehlen (`native/src/home.rs`).
+- Gemeinsame Playlists: Bis die Freunde angeschlossen sind (`SharedPlaylistsFeature.friends`), haben Einladungen keinen Spamschutz.
 - Konto: Namen ändern, Konto löschen und das Profildokument (`touch_profile`) fehlen.

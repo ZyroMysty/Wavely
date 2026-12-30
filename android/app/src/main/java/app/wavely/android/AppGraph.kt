@@ -3,6 +3,7 @@ package app.wavely.android
 import android.app.Application
 import android.content.Context
 import app.wavely.android.account.Account
+import app.wavely.android.core.Device
 import app.wavely.android.core.Messages
 import app.wavely.android.core.model.Track
 import app.wavely.android.core.newHttpClient
@@ -43,6 +44,7 @@ class AppGraph(val app: Application) {
     val files = JsonFiles(File(app.filesDir, "wavely"))
     val settings = SettingsStore(files)
     val messages = Messages()
+    val device = Device(app)
     val history = History(files, scope, Dispatchers.IO)
     val plays = PlayLog(files)
 

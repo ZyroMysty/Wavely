@@ -116,6 +116,8 @@ fun TrackRow(
     number: Int? = null,
     /** Abstand zum linken Rand */
     inset: Dp = 16.dp,
+    /** Zusatz hinter Künstler und Länge, z. B. wer den Song hinzugefügt hat */
+    note: String? = null,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
@@ -131,7 +133,7 @@ fun TrackRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(track.title, color = if (playing) colors.accent else colors.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val line = listOfNotNull(track.artist, track.duration.takeIf { it > 0 }?.let(::formatTime)).joinToString(" · ")
+            val line = listOfNotNull(track.artist, track.duration.takeIf { it > 0 }?.let(::formatTime), note).joinToString(" · ")
             if (line.isNotEmpty()) Text(line, color = colors.textDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         trailing()
