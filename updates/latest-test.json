@@ -1,11 +1,11 @@
 {
-  "version": "1.2.2-test.2",
-  "notes": "- Die YouTube-Bibliothek bleibt nicht mehr leer, wenn Wavely lange läuft: Die Anmeldung erneuert sich von selbst\n- Songs lassen sich per Rechtsklick wieder aus eigenen YouTube-Playlists entfernen",
-  "pub_date": "2026-12-29T01:29:36.920Z",
+  "version": "1.2.2",
+  "notes": "- Songs starten schneller, vor allem beim Weiterschalten\n- Klick auf den Songtitel zeigt den laufenden Song groß\n- „Weiterhören“: Klick auf den Titel öffnet die Playlist\n- Songs aus eigenen YouTube-Playlists entfernen (Rechtsklick)\n- Gesperrte Songs werden übersprungen\n- Discord zeigt bei Pause nichts mehr an\n- Behoben: leere YouTube-Bibliothek und verdeckte Player-Leiste in kleinen Fenstern",
+  "pub_date": "2026-12-30T00:55:16.282Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NFYwSjhJOVhlNzlmME1nMUlIbFJHdDhjUzcvcnVRbUE1eU1CRyt4dGxCU2c2TmNVTzIrZ1JKUlJGTlZScU9aMU5YWUVYK29vVEtueUp0TVhrZ0VxL1E4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTA3NzE4CWZpbGU6V2F2ZWx5XzEuMi4yLXRlc3QuMl94NjQtc2V0dXAuZXhlCjFRWmgyakdRdVp6QVdZbHd0TVljMnA2YWJPdkdLcHdWakRJNEtGL2NtZFlZUHhBSjBQNEMzak9nTlJ6VEdobTlwYVZWY0Z5UEowbnFVdkh0STg3Y0N3PT0K",
-      "url": "https://github.com/ZyroMysty/Wavely/releases/download/v1.2.2-test.2/Wavely_1.2.2-test.2_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUbTAyc0pRaXl0NFpib0p1Z2laYkxwWG9kNC9lUnRlRzZ3QVdBVFRMaTg3MHBmZHQvVHN6dEdmcCtmSnUvZ1ZSK1JNQ3NNNHNWMy9jT1ltQ1IzNjB6cGZKNWF6S1R3T0EwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTkyMDY5CWZpbGU6V2F2ZWx5XzEuMi4yX3g2NC1zZXR1cC5leGUKK3dPMnJEL2s1a21Dd3JnS0hJQTFKSEVacHhKd2dpT2VmbmRpR2ZNSGhKUjR5cnk5aklVNU55Y3pBejBPSDAxY0cwU252NzZvc3hDN012Q3ZFWFRpRHc9PQo=",
+      "url": "https://github.com/ZyroMysty/Wavely/releases/download/v1.2.2/Wavely_1.2.2_x64-setup.exe"
     }
   }
 }
