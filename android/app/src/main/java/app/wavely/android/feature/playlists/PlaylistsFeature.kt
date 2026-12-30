@@ -1,5 +1,6 @@
 package app.wavely.android.feature.playlists
 
+import android.util.Log
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.items
@@ -21,10 +22,16 @@ import app.wavely.android.core.ui.SectionTitle
 import app.wavely.android.core.ui.Tile
 import app.wavely.android.core.ui.colors
 import app.wavely.android.navigation.Nav
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Wavely-Playlists: Songs aus allen Quellen, auch ohne Konto; mit Konto auf allen Geräten gleich */
 object PlaylistsFeature : Feature {
@@ -37,6 +44,41 @@ object PlaylistsFeature : Feature {
         store = PlaylistStore(graph.files, graph.scope, Dispatchers.IO)
         graph.scope.launch {
             graph.account.session.map { s -> s?.let { Member(it.uid, it.name) } }.distinctUntilChanged().collect { me -> store.apply { it.signedIn(me) } }
+        }
+        val sync = PlaylistSync(store, graph.account.firestore)
+        whileOnline(graph, 5 * 60_000, "Playlists abgleichen", store.edits) { uid -> sync.sync(uid) }
+    }
+}
+
+/**
+ * [run] ausführen, wenn man angemeldet ist: sobald die App zu sehen ist und Internet hat, danach alle
+ * [every] Millisekunden und kurz nach jeder Änderung ([edits]). Was ohne Internet nicht ging, holt der
+ * nächste Durchlauf nach.
+ */
+fun whileOnline(graph: AppGraph, every: Long, what: String, edits: Flow<Unit>, run: suspend (uid: String) -> Unit) {
+    suspend fun once(uid: String) = try {
+        withContext(Dispatchers.Default) { run(uid) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("Wavely", what, e)
+        Unit
+    }
+    graph.scope.launch {
+        combine(graph.account.session, graph.device.online, graph.device.foreground) { s, online, visible -> s?.uid.takeIf { online && visible } }
+            .distinctUntilChanged().collectLatest { uid ->
+                while (uid != null) {
+                    once(uid)
+                    delay(every)
+                }
+            }
+    }
+    graph.scope.launch {
+        edits.collectLatest {
+            // Mehrere Änderungen hintereinander zusammen hochladen
+            delay(1500)
+            val uid = graph.account.session.value?.uid
+            if (uid != null && graph.device.online.value) graph.scope.launch { once(uid) }
         }
     }
 }

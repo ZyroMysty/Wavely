@@ -21,7 +21,7 @@ class PlaylistsTest {
     private fun tracks(vararg ids: String) = ids.map(::track)
     private fun Playlists.ids(id: String = "p") = this[id]!!.items.map { it.track.id }
     private fun Playlists.item(track: String) = this["p"]!!.items.first { it.track.id == track }.id
-    private fun Playlists.move(track: String, after: String?) = move("p", item(track), after?.let(::item), 9)
+    private fun Playlists.move(track: String, after: String?) = move("p", item(track), after?.let { item(it) }, 9)
     private fun own(vararg ids: String) = Playlists().create("p", "Test", tracks(*ids), 1)
     private fun shared(me: String, owner: String, mode: String, vararg ids: String) =
         own().edit("p") { it.copy(shared = Shared(owner, listOf(Member(owner, owner), Member(me, me)), mode = mode)) }.signedIn(Member(me, me)).add("p", tracks(*ids), 1)
