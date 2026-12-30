@@ -4,17 +4,14 @@ Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen w
 
 ## Unveröffentlicht
 
-## 1.2.2-test.2 – 2026-12-29
-- Die YouTube-Bibliothek bleibt nicht mehr leer, wenn Wavely lange läuft: Die Anmeldung erneuert sich von selbst
-- Songs lassen sich per Rechtsklick wieder aus eigenen YouTube-Playlists entfernen
-
-## 1.2.2-test.1 – 2026-12-28
-- Songs starten schneller, vor allem beim Weiterschalten: Die nächsten Songs werden schon vorbereitet
-- Klick auf den Songtitel in der Player-Leiste zeigt den laufenden Song groß
-- „Weiterhören“ auf der Startseite: Klick auf den Titel öffnet die Playlist, Klick aufs Bild hört weiter
-- Gesperrte oder gelöschte Songs werden übersprungen, die Musik läuft mit dem nächsten Song weiter
-- Discord zeigt nichts mehr an, solange die Musik pausiert ist
-- In niedrigen Fenstern bleibt die Player-Leiste sichtbar, die Seitenleiste scrollt
+## 1.2.2 – 2026-12-30
+- Songs starten schneller, vor allem beim Weiterschalten
+- Klick auf den Songtitel zeigt den laufenden Song groß
+- „Weiterhören“: Klick auf den Titel öffnet die Playlist
+- Songs aus eigenen YouTube-Playlists entfernen (Rechtsklick)
+- Gesperrte Songs werden übersprungen
+- Discord zeigt bei Pause nichts mehr an
+- Behoben: leere YouTube-Bibliothek und verdeckte Player-Leiste in kleinen Fenstern
 
 ## 1.2.1 – 2026-12-25
 - Bricht die Verbindung zu YouTube kurz ab, lädt der Song von selbst weiter statt „nicht verfügbar“ zu melden
