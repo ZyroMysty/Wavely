@@ -280,6 +280,8 @@ mod files {
         ui.window().on_winit_window_event(move |_, event| {
             let Some(ui) = weak.upgrade() else { return EventResult::Propagate };
             match event {
+                // Zurück am PC: vielleicht wurde inzwischen am Handy gehört
+                WindowEvent::Focused(true) => app.resume_check(),
                 WindowEvent::HoveredFile(path) => {
                     let mut st = state.borrow_mut();
                     st.hovering += 1;

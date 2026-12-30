@@ -3,6 +3,8 @@
 Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen wird daraus der Abschnitt der neuen Version; dessen Text zeigt Wavely im Update-Hinweis an.
 
 ## Unveröffentlicht
+- Einstellungen und Wochen-Challenges sind mit Wavely-Konto auf allen Geräten gleich
+- Auf einem anderen Gerät gehört? Wavely fragt, ob du dort weiterhören willst, wo du aufgehört hast
 
 ## 1.2.2 – 2026-12-30
 - Songs starten schneller, vor allem beim Weiterschalten

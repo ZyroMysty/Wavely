@@ -173,7 +173,7 @@ impl Account {
         crate::friends::delete_cloud_data(self, &session.uid).await;
         // Punktestand für Freunde
         let _ = self.delete_doc(&format!("scores/{}", session.uid)).await;
-        for collection in ["plays", "playlists", "blocks", "points"] {
+        for collection in ["plays", "playlists", "blocks", "points", "state"] {
             let path = format!("users/{}/{collection}", session.uid);
             // Seitenweise (höchstens 300 je Abfrage), bis nichts mehr da ist
             for _ in 0..1000 {
@@ -773,6 +773,7 @@ impl App {
             app.account.check_admin(&session.uid).await;
             let _ = app.account.touch_profile().await;
             app.settings_changed();
+            app.resume_check();
             app.friends_start().await;
             loop {
                 if app.sync_generation.load(Ordering::SeqCst) != generation || app.account.logged_in().is_none() {
@@ -832,6 +833,10 @@ impl App {
         // Punkte: Buchungen abgleichen, Stand für Freunde (Fehler hier halten den Rest nicht auf)
         if let Err(e) = self.points_sync().await {
             eprintln!("[punkte] Abgleich fehlgeschlagen: {e}");
+        }
+        // Einstellungen und Wochen-Challenges
+        if let Err(e) = self.devices_sync().await {
+            eprintln!("[geräte] Abgleich fehlgeschlagen: {e}");
         }
         // Sitzung (Fortschritt) speichern, ohne das Token zu überschreiben
         if let Some(s) = self.account.session.lock().unwrap().as_mut() {

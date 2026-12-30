@@ -625,7 +625,7 @@ pub fn ranking_section(app: &Arc<App>, p: &mut PageData, me: &str) {
 }
 
 impl App {
-    fn points_on(&self) -> bool {
+    pub(crate) fn points_on(&self) -> bool {
         self.settings.lock().unwrap().module_on("points")
     }
 
@@ -721,6 +721,44 @@ impl App {
             let _ = slint::invoke_from_event_loop(move || a.refresh_if_showing(|p| matches!(p, crate::nav::PageKind::Home)));
         }
         self.challenges_check()
+    }
+
+    /// Stand der laufenden Woche (für den Abgleich, devices.rs)
+    pub(crate) fn challenge_week(&self) -> crate::challenges::Week {
+        let friends = self.challenge_friends();
+        let mut week = self.points.challenges.lock().unwrap();
+        if week.ensure(now_ms(), crate::host::local_offset_ms(), friends) {
+            self.store.write("challenges.json", &*week);
+        }
+        week.clone()
+    }
+
+    /// Mit anderen Geräten vereinigten Stand übernehmen (nur wenn noch dieselbe Woche läuft)
+    pub(crate) fn challenge_take(self: &Arc<Self>, merged: crate::challenges::Week) {
+        {
+            let mut week = self.points.challenges.lock().unwrap();
+            if week.week_key != merged.week_key {
+                return;
+            }
+            let mut new = merged;
+            // Seit dem Lesen hier Gezähltes behalten
+            for (kind, keys) in &week.progress {
+                let list = new.progress.entry(kind.clone()).or_default();
+                for key in keys {
+                    if !list.contains(key) {
+                        list.push(key.clone());
+                    }
+                }
+            }
+            if *week == new {
+                return;
+            }
+            *week = new;
+            self.store.write("challenges.json", &*week);
+        }
+        let a = self.clone();
+        let _ = slint::invoke_from_event_loop(move || a.refresh_if_showing(|p| matches!(p, crate::nav::PageKind::Home)));
+        self.challenges_check();
     }
 
     /// Freundes-Challenges möglich (Konto und Freunde an)?

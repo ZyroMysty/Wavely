@@ -818,7 +818,7 @@ impl App {
     }
 
     /// Eigene Aktivität schreiben, wenn sich etwas geändert hat (oder fürs Lebenszeichen)
-    async fn friends_write_activity(self: &Arc<Self>, force: bool) {
+    pub(crate) async fn friends_write_activity(self: &Arc<Self>, force: bool) {
         if std::env::var_os("WAVELY_TEST_STEPS").is_some() || std::env::var_os("WAVELY_TEST_PLAY").is_some() {
             return;
         }

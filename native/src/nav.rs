@@ -100,6 +100,11 @@ pub struct ScrollMemory {
 }
 
 /// Startseite einer Ansicht
+/// Gibt es diese Ansicht? (Die Startansicht kann von einem anderen Gerät stammen)
+pub fn is_view(view: &str) -> bool {
+    !matches!(root_of(view), PageKind::Placeholder(_))
+}
+
 fn root_of(view: &str) -> PageKind {
     match view {
         "youtube" => PageKind::Yt(youtube::YtPage::Library),

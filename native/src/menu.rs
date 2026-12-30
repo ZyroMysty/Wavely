@@ -51,7 +51,17 @@ impl App {
         self.show_toast(text, true, Some((label, Arc::new(action))));
     }
 
+    /// Frage mit Knopf (kein Fehler), bleibt länger stehen
+    pub fn toast_offer(self: &Arc<Self>, text: &str, label: &'static str, action: impl Fn() + Send + Sync + 'static) {
+        self.show_toast_for(text, false, Some((label, Arc::new(action))), 20_000);
+    }
+
     fn show_toast(self: &Arc<Self>, text: &str, error: bool, retry: Option<(&'static str, Arc<dyn Fn() + Send + Sync>)>) {
+        let ms = if retry.is_some() { 9000 } else if error { 6000 } else { 2800 };
+        self.show_toast_for(text, error, retry, ms);
+    }
+
+    fn show_toast_for(self: &Arc<Self>, text: &str, error: bool, retry: Option<(&'static str, Arc<dyn Fn() + Send + Sync>)>, ms: u64) {
         if std::env::var_os("WAVELY_TEST_STEPS").is_some() {
             eprintln!("[toast] {text}");
         }
@@ -69,7 +79,6 @@ impl App {
             t.set_retry_label(label.into());
             t.set_visible(true);
             let weak = ui.as_weak();
-            let ms = if can_retry { 9000 } else if error { 6000 } else { 2800 };
             slint::Timer::single_shot(std::time::Duration::from_millis(ms), move || {
                 if app.toast_token.load(Ordering::SeqCst) == token {
                     if let Some(ui) = weak.upgrade() {

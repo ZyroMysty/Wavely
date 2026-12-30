@@ -230,7 +230,7 @@ fn full_page(app: &Arc<App>) -> PageData {
                 number: ready as i32,
                 cards: vec![option(
                     String::new(),
-                    if ready { "Verlauf, Rückblick und Wavely-Playlists sind auf allen Geräten gleich" } else { "Playlists und Verlauf werden abgeglichen…" },
+                    if ready { "Verlauf, Playlists, Punkte und Einstellungen sind auf allen Geräten gleich" } else { "Playlists und Verlauf werden abgeglichen…" },
                 )],
                 ..Default::default()
             });

@@ -8,6 +8,7 @@ mod audio;
 mod auto_playlists;
 mod covers;
 mod dedupe;
+mod devices;
 mod dragdrop;
 mod errorlog;
 mod home;
@@ -196,6 +197,7 @@ pub struct App {
     pub home: home::HomeState,
     /// Punkte für neu entdeckte Songs (siehe points.rs)
     pub points: points::Points,
+    pub devices: devices::Devices,
     /// Automatische Playlists (siehe auto_playlists.rs)
     pub auto: auto_playlists::AutoState,
 }
@@ -443,7 +445,7 @@ impl App {
         self.sync_player();
     }
 
-    fn sync_queue(self: &Arc<Self>) {
+    pub(crate) fn sync_queue(self: &Arc<Self>) {
         self.save_resume();
         let tracks: Vec<Track> = self.state.lock().unwrap().queue.clone();
         let app = self.clone();
@@ -919,6 +921,7 @@ impl App {
                 if self.last_resume_save.lock().unwrap().elapsed().as_secs() >= 5 {
                     self.save_resume();
                 }
+                self.resume_progress(position);
                 let app = self.clone();
                 self.ui(move |ui| {
                     #[cfg(windows)]
@@ -928,6 +931,9 @@ impl App {
             }
             Event::Playing(playing) => {
                 self.state.lock().unwrap().playing = playing;
+                if !playing {
+                    self.resume_paused();
+                }
                 self.send_presence();
                 self.ui(move |ui| ui.global::<Player>().set_playing(playing));
             }
@@ -1269,6 +1275,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let points = points::Points::load(&store);
+    let devices = devices::Devices::load(&store);
     let home = home::HomeState::load(&store);
     let auto = auto_playlists::AutoState::load(&store);
     let app = Arc::new(App {
@@ -1349,6 +1356,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         last_resume_save: Mutex::new(std::time::Instant::now()),
         story: Default::default(),
         points,
+        devices,
         home,
         auto,
     });
@@ -1614,7 +1622,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.apply_modules();
     let start_view = {
         let s = app.settings.lock().unwrap();
-        if s.module_on(&s.start_view) { s.start_view.clone() } else { "home".into() }
+        // Ansichten, die es nur am Handy gibt: Startseite
+        if nav::is_view(&s.start_view) && s.module_on(&s.start_view) { s.start_view.clone() } else { "home".into() }
     };
     app.show_view(if start_view.is_empty() { "home" } else { &start_view });
     app.yt_init();
@@ -1739,6 +1748,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.stats_flush();
     app.save_resume();
+    // Auf anderen Geräten hier weiterhören können
+    if app.resume_heard() {
+        let a = app.clone();
+        let _ = rt.block_on(async move { tokio::time::timeout(std::time::Duration::from_secs(2), a.resume_upload(false)).await });
+    }
     // Für Freunde offline gehen
     {
         let a = app.clone();
@@ -1845,6 +1859,8 @@ fn run_test_steps(app: Arc<App>, steps: String) {
             "friends-demo" => friends::demo(&app),
             // Gemeinsame Playlist mit Beispieldaten: als Besitzer bzw. als Mitglied
             "shared-demo" => shared::demo(&app, arg != "member"),
+            "resume-demo" => app.resume_demo(),
+            "toast-click" => app.toast_retry_clicked(),
             "points-demo" => points::demo(&app),
             // Playlist-Auswahl mit vielen Playlists von YouTube und Spotify
             "playlists-demo" => playlist_menu::demo(&app),

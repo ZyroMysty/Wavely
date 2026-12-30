@@ -255,6 +255,11 @@ impl App {
             if self.last_resume_save.lock().unwrap().elapsed().as_secs() >= 5 {
                 self.save_resume();
             }
+            if playing {
+                self.resume_progress(position);
+            } else {
+                self.resume_paused();
+            }
         }
         if started_now {
             self.started_playing();
