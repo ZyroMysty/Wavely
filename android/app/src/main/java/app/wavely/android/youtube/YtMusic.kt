@@ -169,6 +169,20 @@ class YtMusic(private val tube: InnerTube, private val login: YtLogin) {
         return songs(YtParser.items(page.find("playlistPanelRenderer").list("contents"))).filter { it.id != videoId }
     }
 
+    /** Songtext ohne Zeitstempel (`null`, wenn YouTube Music keinen hat) */
+    suspend fun lyrics(videoId: String): YtLyrics? {
+        val next = tube.request("next") {
+            put("videoId", videoId)
+            put("isAudioOnly", true)
+        }
+        val id = next.find("watchNextTabbedResultsRenderer").list("tabs")
+            .firstNotNullOfOrNull { t -> t.str("tabRenderer", "endpoint", "browseEndpoint", "browseId")?.takeIf { it.startsWith("MPLY") } } ?: return null
+        val shelf = browse(id).find("musicDescriptionShelfRenderer")
+        val text = YtParser.text(shelf.at("description")) ?: return null
+        val source = YtParser.text(shelf.at("footer"))?.substringAfter(':')?.trim()
+        return YtLyrics(text, source?.takeIf { it.isNotEmpty() } ?: "YouTube Music")
+    }
+
     /** Charts und Neuerscheinungen für die Startseite (ohne Anmeldung) */
     suspend fun home(): YtHome = coroutineScope {
         val albums = async { optional { newAlbums() }.orEmpty() }

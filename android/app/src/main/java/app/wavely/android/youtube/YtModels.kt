@@ -53,5 +53,7 @@ data class YtAccount(val name: String?, val handle: String?, val photoUrl: Strin
 
 data class YtHome(val top: List<Track>, val trending: List<Track>, val artists: List<YtArtistCard>, val newAlbums: List<YtCollection>)
 
+data class YtLyrics(val text: String, val source: String)
+
 /** Sonder-ID für „Musik, die ich mag“ */
 const val LIKED_ID = "LM"

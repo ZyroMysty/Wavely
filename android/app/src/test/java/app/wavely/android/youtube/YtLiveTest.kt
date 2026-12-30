@@ -65,6 +65,14 @@ class YtLiveTest {
     }
 
     @Test
+    fun lyrics() = runBlocking {
+        val id = music.searchTracks("Eminem Not Afraid").first().id
+        val text = music.lyrics(id)
+        println("${text?.source}: ${text?.text?.length} Zeichen")
+        assertTrue(text != null && text.text.length > 500)
+    }
+
+    @Test
     fun stream() = runBlocking {
         val id = music.searchTracks("Eminem Not Afraid").first().id
         val streams = YtStreams(http) { "high" }

@@ -120,6 +120,9 @@ class PlayerController(
     /** Sekunden */
     val position: StateFlow<Double> = _position.asStateFlow()
 
+    /** Stelle genau jetzt (Sekunden); [position] ist bis zu eine halbe Sekunde alt */
+    fun exactPosition(): Double = if (exo.isPlaying) exo.currentPosition / 1000.0 else _position.value
+
     private val _events = MutableSharedFlow<PlayerEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val events: SharedFlow<PlayerEvent> = _events.asSharedFlow()
 
