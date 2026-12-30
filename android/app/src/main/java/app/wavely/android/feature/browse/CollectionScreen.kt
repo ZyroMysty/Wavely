@@ -38,6 +38,8 @@ import app.wavely.android.core.ui.colors
 import app.wavely.android.core.ui.formatTime
 import app.wavely.android.core.ui.listPadding
 import app.wavely.android.core.ui.rememberLoad
+import app.wavely.android.feature.offline.OfflineCollection
+import app.wavely.android.feature.offline.OfflineRow
 import app.wavely.android.navigation.Nav
 import app.wavely.android.youtube.LIKED_ID
 import app.wavely.android.youtube.YtCollection
@@ -56,6 +58,7 @@ fun CollectionScreen(graph: AppGraph, nav: Nav, kind: String, id: String) {
             val tracks = detail.tracks
             LazyColumn(contentPadding = listPadding) {
                 item { CollectionHeader(detail.info, tracks, { graph.player.playList(tracks) }, { graph.player.playShuffled(tracks) }) }
+                if (tracks.isNotEmpty()) item { OfflineRow(graph, OfflineCollection(id, kind, detail.info.title, detail.info.subtitle, detail.info.artworkUrl), tracks) }
                 if (tracks.isEmpty()) item { Notice(Icons.Music, "Noch keine Songs", null) }
                 itemsIndexed(tracks) { i, track ->
                     TrackRow(

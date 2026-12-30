@@ -8,11 +8,13 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import app.wavely.android.MainActivity
 import app.wavely.android.R
+import app.wavely.android.feature.offline.CoverBitmaps
 import app.wavely.android.graph
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -33,7 +35,8 @@ class PlaybackService : MediaSessionService() {
             Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_PLAYER, true).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaSession.Builder(this, SessionPlayer(controller)).setSessionActivity(open).setCallback(Resumption(controller)).build()
+        session = MediaSession.Builder(this, SessionPlayer(controller)).setSessionActivity(open).setCallback(Resumption(controller))
+            .setBitmapLoader(CacheBitmapLoader(CoverBitmaps(this, graph.scope))).build()
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this).setChannelName(R.string.channel_playback).build().apply { setSmallIcon(R.drawable.ic_notification) },
         )

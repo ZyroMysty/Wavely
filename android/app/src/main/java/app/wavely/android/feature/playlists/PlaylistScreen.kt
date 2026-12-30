@@ -41,6 +41,9 @@ import app.wavely.android.core.ui.TrackRow
 import app.wavely.android.core.ui.colors
 import app.wavely.android.core.ui.listPadding
 import app.wavely.android.feature.browse.CollectionHeader
+import app.wavely.android.feature.offline.OfflineCollection
+import app.wavely.android.feature.offline.OfflineRow
+import app.wavely.android.feature.offline.offline
 import app.wavely.android.navigation.Nav
 import app.wavely.android.youtube.YtCollection
 
@@ -58,6 +61,7 @@ fun PlaylistScreen(graph: AppGraph, nav: Nav, id: String) {
     }
     val settings by graph.settings.state.collectAsStateWithLifecycle()
     val player by graph.player.state.collectAsStateWithLifecycle()
+    val offline by graph.offline.state.collectAsStateWithLifecycle()
     val sort = SortMode.parse(settings.listSort["wavely:$id"])
     val merge = settings.detectDuplicates && settings.mergeDuplicates
     val shown = remember(playlist.items, sort, merge) {
@@ -90,8 +94,9 @@ fun PlaylistScreen(graph: AppGraph, nav: Nav, id: String) {
             item(key = "head") {
                 val hidden = playlist.items.size - shown.size
                 val info = YtCollection(id, "wavely", playlist.name, if (hidden > 0) "$hidden doppelt ausgeblendet" else null, playlist.artwork)
-                CollectionHeader(info, tracks, { graph.player.playList(tracks) }, { graph.player.playShuffled(tracks) })
+                CollectionHeader(info, tracks, { graph.player.playList(graph.offline.playable(tracks)) }, { graph.player.playShuffled(graph.offline.playable(tracks)) })
             }
+            if (tracks.isNotEmpty()) item(key = "offline") { OfflineRow(graph, OfflineCollection(id, OfflineCollection.WAVELY, playlist.name, artworkUrl = playlist.artwork), playlist.items.map { it.track }) }
             if (shown.isEmpty()) item(key = "empty") { Notice(Icons.Music, "Noch leer", "Füge Songs über ⋮ → „Zu Playlist hinzufügen“ hinzu.") }
             if (shown.size > 1) {
                 item(key = "sort") {
@@ -118,7 +123,10 @@ fun PlaylistScreen(graph: AppGraph, nav: Nav, id: String) {
                         },
                     ),
                     playing = player.track?.sameAs(item.track) == true,
-                ) { if (movable) reorder.Handle(key) }
+                ) {
+                    if (item.track.id in offline.done) Icon(Icons.Downloaded, "Offline gespeichert", Modifier.size(18.dp), tint = colors.textDim)
+                    if (movable) reorder.Handle(key)
+                }
             }
         }
     }

@@ -35,6 +35,7 @@ import app.wavely.android.core.ui.TrackRow
 import app.wavely.android.core.ui.colors
 import app.wavely.android.core.ui.listPadding
 import app.wavely.android.core.ui.rememberLoad
+import app.wavely.android.feature.offline.offlineSummary
 import app.wavely.android.feature.playlists.playlists
 import app.wavely.android.feature.playlists.wavelyPlaylists
 import app.wavely.android.navigation.Nav
@@ -66,6 +67,7 @@ private fun LibraryScreen(graph: AppGraph, nav: Nav) {
                 Column {
                     if (loggedIn) ListRow(Icons.Heart, "Musik, die ich mag", tint = colors.accent, onClick = { nav.collection("playlist", LIKED_ID) })
                     ListRow(Icons.History, "Verlauf", "Zuletzt gehört auf diesem Gerät", onClick = { nav.go("history") })
+                    ListRow(Icons.Download, "Offline-Songs", offlineSummary(graph), onClick = { nav.go("offline") })
                 }
             }
             wavelyPlaylists(nav, wavely) { creating = true }
