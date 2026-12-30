@@ -43,6 +43,7 @@ import app.wavely.android.core.ui.parseColor
 import app.wavely.android.feature.home.HomeOptions
 import app.wavely.android.navigation.Nav
 import app.wavely.android.navigation.Tab
+import app.wavely.android.youtube.YtLoginState
 
 /** Einstellungen. Nur was die App schon kann – Schalter ohne Wirkung gehören nicht hierher. */
 object SettingsFeature : Feature {
@@ -53,6 +54,7 @@ object SettingsFeature : Feature {
 @Composable
 private fun SettingsScreen(graph: AppGraph, nav: Nav) {
     val s by graph.settings.state.collectAsStateWithLifecycle()
+    val login by graph.ytLogin.state.collectAsStateWithLifecycle()
     fun set(change: (Settings) -> Settings) = graph.settings.update(change)
     Column(Modifier.fillMaxSize()) {
         TopBar("Einstellungen", nav::back)
@@ -69,7 +71,19 @@ private fun SettingsScreen(graph: AppGraph, nav: Nav) {
             Toggle("Kluger Zufall", "Künstler abwechseln, kürzlich Gehörtes später", s.smartShuffle) { v -> set { it.copy(smartShuffle = v) } }
             Choice("Tempo", listOf(0.75f, 1f, 1.25f, 1.5f, 2f).map { it to "${it.toString().removeSuffix(".0").replace('.', ',')}×" }, s.playbackRate) { v -> set { it.copy(playbackRate = v) } }
             Toggle("Tonhöhe beibehalten", "Stimmen klingen auch bei anderem Tempo normal", s.preservePitch) { v -> set { it.copy(preservePitch = v) } }
-            Choice("Tonqualität", listOf("low" to "Datensparend", "high" to "Hoch"), if (s.streamQuality == "low") "low" else "high") { v -> set { it.copy(streamQuality = v) } }
+            Toggle("Lautstärke angleichen", "Leise und laute Songs klingen gleich laut", s.normalize) { v -> set { it.copy(normalize = v) } }
+
+            SectionTitle("YouTube Music")
+            Choice("Tonqualität im WLAN", qualities, s.streamQuality) { v -> set { it.copy(streamQuality = v) } }
+            Choice("Tonqualität mit mobilen Daten", qualities, s.streamQualityMobile) { v -> set { it.copy(streamQualityMobile = v) } }
+            if (s.streamQuality == "premium" || s.streamQualityMobile == "premium") {
+                Text(
+                    if (login == YtLoginState.LOGGED_IN) "Premium braucht ein Abo von YouTube Premium. Ohne spielt Wavely in „Hoch“." else "Für Premium musst du bei YouTube Music angemeldet sein und YouTube Premium haben. Sonst spielt Wavely in „Hoch“.",
+                    Modifier.padding(horizontal = 16.dp), color = colors.textDim, fontSize = 13.sp, lineHeight = 18.sp,
+                )
+            }
+            Toggle("KI-Songs ausblenden", "Lässt vermutlich von KI erzeugte Songs in Suche, Radio und Startseite weg. Auch unbekannte Songs mit wenig Aufrufen können fehlen.", s.hideAiSongs) { v -> set { it.copy(hideAiSongs = v) } }
+            Toggle("YouTube-Verlauf", "Gehörte Songs auch in deinem Verlauf bei YouTube Music eintragen, wenn du angemeldet bist", s.syncYouTubeHistory) { v -> set { it.copy(syncYouTubeHistory = v) } }
 
             SectionTitle("Über Wavely")
             ListRow(null, "Version", BuildConfig.VERSION_NAME)
@@ -77,6 +91,8 @@ private fun SettingsScreen(graph: AppGraph, nav: Nav) {
         }
     }
 }
+
+private val qualities = listOf("low" to "Datensparend", "high" to "Hoch", "premium" to "Premium")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

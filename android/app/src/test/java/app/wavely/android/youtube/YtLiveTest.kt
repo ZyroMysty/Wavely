@@ -125,4 +125,39 @@ class YtLiveTest {
         assertTrue(some.size < all.size && some.none(::looksLikeAi))
         assertTrue(strict.search("Eminem Not Afraid").tracks.any { it.title == "Not Afraid" })
     }
+
+    /** Liest Wavely das aktuelle Player-Skript noch? (Ausgeführt wird es nur am Handy.) */
+    @Test
+    fun playerScript() = runBlocking {
+        val script = PlayerScript.load(http)
+        println("Zeitstempel ${script.timestamp}, ${script.code.length} Zeichen")
+        assertTrue(script.timestamp > 20_000 && "wavelySolve" in script.code)
+    }
+
+    private class FakeAccount : AccountStreams {
+        val asked = mutableListOf<String>()
+        override val loggedIn = true
+        override suspend fun premium(id: String): YtStream? {
+            asked += id
+            throw java.io.IOException("abgelehnt")
+        }
+        override suspend fun ageRestricted(id: String, quality: String) = YtStream("https://alter", null, 1, System.nanoTime(), quality, true)
+    }
+
+    @Test
+    fun premiumFallsBackAndAgeUsesTheAccount() = runBlocking {
+        val account = FakeAccount()
+        val streams = YtStreams(http, account) { "premium" }
+        assertTrue(streams.get("-grPV-Fae6I").bitrate in 100..200)
+        streams.get("Ngng8UyyaGQ")
+        assertEquals(listOf("-grPV-Fae6I"), account.asked)
+        assertEquals("https://alter", streams.get(AGE).url)
+        val problem = runCatching { YtStreams(http) { "high" }.get(AGE) }.exceptionOrNull()
+        assertEquals(Cause.AGE_RESTRICTED, Problem.classify(problem!!))
+    }
+
+    private companion object {
+        /** Song ab 18, derselbe wie in den Tests der PC-App */
+        const val AGE = "0NSFaermimM"
+    }
 }

@@ -2,6 +2,7 @@ package app.wavely.android
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
 import app.wavely.android.account.Account
 import app.wavely.android.core.Messages
 import app.wavely.android.core.model.Track
@@ -19,16 +20,15 @@ import app.wavely.android.youtube.Likes
 import app.wavely.android.youtube.Matches
 import app.wavely.android.youtube.WebLogin
 import app.wavely.android.youtube.YtLogin
+import app.wavely.android.youtube.WebSolver
 import app.wavely.android.youtube.YtMusic
+import app.wavely.android.youtube.YtPlayer
 import app.wavely.android.youtube.YtStreams
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -45,8 +45,10 @@ class AppGraph(val app: Application) {
     val history = History(files, scope, Dispatchers.IO)
 
     val ytLogin = YtLogin(files, http) { WebLogin.refresh(app) }
-    val youtube = YtMusic(InnerTube(http) { ytLogin.cookies }, ytLogin) { settings.value.hideAiSongs }
-    val streams = YtStreams(http) { settings.value.streamQuality }
+    private val tube = InnerTube(http) { ytLogin.cookies }
+    val youtube = YtMusic(tube, ytLogin) { settings.value.hideAiSongs }
+    val ytPlayer = YtPlayer(http, tube, ytLogin, WebSolver(app, http, scope))
+    val streams = YtStreams(http, ytPlayer) { settings.value.run { if (onMobileData()) streamQualityMobile else streamQuality } }
     val matches = Matches(files, youtube::searchTracks)
     val likes = Likes(youtube, ytLogin, messages, scope)
 
@@ -69,6 +71,9 @@ class AppGraph(val app: Application) {
         )
     }
 
+    /** Mobile Daten oder ein Hotspot mit begrenztem Volumen */
+    private fun onMobileData() = app.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+
     private suspend fun localFile(track: Track): File? =
         track.path?.let(::File)?.takeIf { it.exists() } ?: features.firstNotNullOfOrNull { it.localFile(this, track) }
 
@@ -76,12 +81,11 @@ class AppGraph(val app: Application) {
     private suspend fun audioSource(track: Track): AudioSource {
         localFile(track)?.let { return AudioSource.LocalFile(it) }
         val id = matches.videoId(track)
-        return AudioSource.Stream { refresh -> streams.get(id, refresh) }
+        return AudioSource.Stream { refresh, start -> streams.get(id, refresh, start) }
     }
 
     fun start() {
         scope.launch { player.events.filterIsInstance<PlayerEvent.Started>().collect { history.add(it.track) } }
-        scope.launch { settings.state.map { it.streamQuality }.distinctUntilChanged().drop(1).collect { streams.clear() } }
         features.forEach { it.start(this) }
     }
 }

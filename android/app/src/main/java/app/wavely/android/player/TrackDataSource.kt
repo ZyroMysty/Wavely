@@ -28,8 +28,8 @@ import okhttp3.Response
 sealed interface AudioSource {
     data class LocalFile(val file: File) : AudioSource
 
-    /** Adresse holen; `refresh = true` verlangt eine neue (die alte wurde abgelehnt) */
-    class Stream(val get: suspend (refresh: Boolean) -> YtStream) : AudioSource
+    /** Adresse holen; `refresh` verlangt eine neue (die alte wurde abgelehnt), `start`: der Song beginnt von vorn */
+    class Stream(val get: suspend (refresh: Boolean, start: Boolean) -> YtStream) : AudioSource
 }
 
 /** Der Song steckt in der Adresse; welche Datei oder welcher Stream es wird, entscheidet sich erst beim Laden */
@@ -58,7 +58,7 @@ class TrackDataSource(private val http: OkHttpClient, private val resolve: suspe
                     f.open(dataSpec.buildUpon().setUri(Uri.fromFile(source.file)).build())
                 }
                 is AudioSource.Stream -> {
-                    val s = ChunkedStream(http) { refresh -> runBlocking { source.get(refresh) } }.also { stream = it }
+                    val s = ChunkedStream(http) { refresh -> runBlocking { source.get(refresh, dataSpec.position == 0L) } }.also { stream = it }
                     val rest = s.open(dataSpec.position)
                     if (dataSpec.length == C.LENGTH_UNSET.toLong()) rest else minOf(rest, dataSpec.length)
                 }
@@ -115,6 +115,7 @@ class ChunkedStream(private val http: OkHttpClient, private val address: (refres
     private var chunkEnd = 0L
     private var response: Response? = null
     private var body: InputStream? = null
+    private var file: YtStream? = null
 
     @Volatile
     private var call: Call? = null
@@ -160,6 +161,9 @@ class ChunkedStream(private val http: OkHttpClient, private val address: (refres
         while (true) {
             val stream = address(refresh)
             refresh = false
+            // Andere Datei (z. B. Premium abgelehnt): Mitten im Song geht das nicht, der Player lädt ihn neu
+            if (position > 0 && file?.sameFile(stream) == false) throw WavelyException(Cause.REFUSED, "Andere Tonspur")
+            file = stream
             val end = if (total > 0) minOf(position + CHUNK, total) else position + CHUNK
             val request = Request.Builder().url(stream.url)
                 .header("User-Agent", stream.userAgent)

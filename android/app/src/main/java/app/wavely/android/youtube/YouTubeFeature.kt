@@ -1,5 +1,6 @@
 package app.wavely.android.youtube
 
+import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -23,18 +24,39 @@ import app.wavely.android.AppGraph
 import app.wavely.android.core.Feature
 import app.wavely.android.core.ProfileEntry
 import app.wavely.android.core.Screen
+import app.wavely.android.core.model.Track
 import app.wavely.android.core.ui.Icons
 import app.wavely.android.core.ui.ListRow
 import app.wavely.android.core.ui.Loading
 import app.wavely.android.core.ui.TopBar
 import app.wavely.android.core.ui.colors
 import app.wavely.android.navigation.Nav
+import app.wavely.android.player.PlayerEvent
 import app.wavely.android.youtube.WebLogin.prepareForLogin
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 
 /** Anmeldung bei YouTube Music */
 object YouTubeFeature : Feature {
+    /** Echte YouTube-Songs auch im Verlauf von YouTube Music eintragen */
+    override fun start(graph: AppGraph) {
+        graph.scope.launch {
+            graph.player.events.filterIsInstance<PlayerEvent.Started>().collect { (track) ->
+                if (track.source != Track.YOUTUBE || !graph.ytPlayer.loggedIn || !graph.settings.value.syncYouTubeHistory) return@collect
+                launch {
+                    try {
+                        graph.ytPlayer.reportPlay(track.id)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w("Wavely", "YouTube-Verlauf", e)
+                    }
+                }
+            }
+        }
+    }
+
     override val screens = listOf(
         Screen("youtube") { graph, nav, _ -> YouTubeAccountScreen(graph, nav) },
         Screen("youtube/login") { graph, nav, _ -> YouTubeLoginScreen(graph, nav) },

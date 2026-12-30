@@ -24,6 +24,7 @@ import app.wavely.android.core.model.Track
 import app.wavely.android.core.store.JsonFiles
 import app.wavely.android.core.store.SettingsStore
 import app.wavely.android.core.ui.coverUrl
+import java.util.Collections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -148,7 +149,18 @@ class PlayerController(
     /** Autoplay und Weiterspringen nach Fehlern aussetzen (Mitglied im Raum, Rückblick-Story) */
     var followsOther = false
 
-    val exo: ExoPlayer = ExoPlayer.Builder(context)
+    /** Gemessene Lautheit je Song (`loudness.json` wie am PC, höchstens [MAX_LOUDNESS]) */
+    private val loudness = Collections.synchronizedMap(LinkedHashMap(files.read<Map<String, Float>>(LOUDNESS).orEmpty()))
+    private val leveler = Leveler(loudness::get) { song, lufs ->
+        loudness[song] = lufs
+        val copy = synchronized(loudness) {
+            while (loudness.size > MAX_LOUDNESS) loudness.remove(loudness.keys.first())
+            LinkedHashMap(loudness)
+        }
+        scope.launch(Dispatchers.IO) { files.write<Map<String, Float>>(LOUDNESS, copy) }
+    }
+
+    val exo: ExoPlayer = ExoPlayer.Builder(context, LevelingRenderers(context, leveler))
         .setMediaSourceFactory(
             ProgressiveMediaSource.Factory(TrackDataSource.Factory(http, sources.audio) as DataSource.Factory).setLoadErrorHandlingPolicy(NoRetry),
         )
@@ -159,6 +171,8 @@ class PlayerController(
         .setWakeMode(C.WAKE_MODE_NETWORK)
         .setMaxSeekToPreviousPositionMs(3000)
         .build()
+
+    val sleep = SleepTimer(scope, ::pause, { exo.volume = it }, { exo.pauseAtEndOfMediaItems = it })
 
     private val queue get() = _state.value.queue
     private var listening: Listening? = null
@@ -186,6 +200,7 @@ class PlayerController(
             val speed = rate.coerceIn(0.25f, 3f)
             exo.playbackParameters = PlaybackParameters(speed, if (keep) 1f else speed)
         } }
+        scope.launch { settings.state.collect { leveler.enabled = it.normalize } }
         scope.launch {
             while (true) {
                 delay(TICK_MS)
@@ -425,8 +440,13 @@ class PlayerController(
             _position.value = new.positionMs / 1000.0
         }
 
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) sleep.songEnded()
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
+                sleep.songEnded()
                 finishListening()
                 startPending = true
                 exo.pause()
@@ -578,6 +598,8 @@ class PlayerController(
     private companion object {
         const val TAG = "Wavely"
         const val RESUME = "resume.json"
+        const val LOUDNESS = "loudness.json"
+        const val MAX_LOUDNESS = 3000
         const val TICK_MS = 500L
         const val PRELOAD_US = 10_000_000L
     }

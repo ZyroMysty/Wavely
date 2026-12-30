@@ -50,6 +50,8 @@ data class Settings(
     // Ab hier: gilt nur für dieses Gerät (siehe docs/geraete-abgleich.md)
     /** "low" | "high" | "premium" */
     val streamQuality: String = "high",
+    /** Dasselbe für mobile Daten; gibt es nur am Handy */
+    val streamQualityMobile: String = "high",
     val downloadQuality: String = "high",
     val errorReports: Boolean = true,
 )
@@ -113,6 +115,7 @@ class SettingsStore(private val files: JsonFiles) {
         private val allowed = mapOf(
             "theme" to setOf("system", "dark", "light"),
             "streamQuality" to setOf("low", "high", "premium"),
+            "streamQualityMobile" to setOf("low", "high", "premium"),
             "downloadQuality" to setOf("low", "high", "premium"),
         )
     }
