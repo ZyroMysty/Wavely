@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import app.wavely.android.core.Cause
+import app.wavely.android.core.ErrorLog
 import app.wavely.android.core.Messages
 import app.wavely.android.core.Problem
 import app.wavely.android.core.model.Track
@@ -546,6 +547,7 @@ class PlayerController(
                 if (queue.index == index && exo.playerError != null) exo.prepare()
                 return@launch
             }
+            ErrorLog.report("wiedergabe", error.errorCodeName, error)
             val broken = error.errorCode in 3000..4999 // Datei defekt oder nicht abspielbar
             val next = errors.failed(!followsOther && (cause == Cause.UNAVAILABLE || broken), index + 1 < queue.tracks.size)
             if (next == ErrorStreak.Next.SKIP) {

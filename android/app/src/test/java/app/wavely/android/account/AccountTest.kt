@@ -147,6 +147,154 @@ class AccountTest {
     }
 
     @Test
+    fun renameChangesAccountAndProfile() = runBlocking {
+        val a = loggedIn()
+        answer("{}")
+        answer("""{"name":"x/u1","fields":{"createdAt":{"stringValue":"2026-01-01T00:00:00Z"}}}""")
+        answer("{}")
+        a.rename(" Mia ")
+        assertEquals("Mia", sent().second.str("displayName"))
+        assertEquals("Mia", account().session.value?.name)
+        server.takeRequest()
+        val w = sent().second.at("writes", 0)
+        assertEquals("Mia", w.str("update", "fields", "name", "stringValue"))
+        // Das Registrierungsdatum bleibt, wie es ist
+        assertEquals(listOf("name", "lastActive"), w.list("updateMask", "fieldPaths").map { it.str() })
+        assertEquals("Bitte einen Namen eingeben.", runCatching { a.rename("  ") }.exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun newProfileGetsTheRegistrationDate() = runBlocking {
+        val a = loggedIn()
+        answer("{}", 404)
+        answer("""{"users":[{"createdAt":"1767225600000"}]}""")
+        answer("{}")
+        a.touchProfile(1798592523004)
+        server.takeRequest()
+        assertEquals("/id/accounts:lookup", sent().first.substringBefore('?'))
+        val body = sent().second
+        val fields = body.at("writes", 0, "update", "fields") as JsonObject
+        assertEquals("2026-01-01T00:00:00Z", fields.str("createdAt", "stringValue"))
+        assertEquals("2026-12-30T01:02:03Z", fields.str("lastActive", "stringValue"))
+        assertEquals(setOf("name", "lastActive", "createdAt"), fields.keys)
+    }
+
+    /** Beantwortet jede Anfrage passend zum Pfad und merkt sich, was geändert wurde */
+    private fun cloud(refuse: (String) -> Int?): Pair<MutableList<String>, MutableList<String>> {
+        val calls = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val writes = java.util.Collections.synchronizedList(mutableListOf<String>())
+        server.dispatcher = object : mockwebserver3.Dispatcher() {
+            override fun dispatch(request: mockwebserver3.RecordedRequest): MockResponse {
+                val path = request.target.substringBefore('?').substringAfter("documents")
+                val body = request.body?.utf8().orEmpty()
+                calls += path
+                refuse(path)?.let { return MockResponse(it, body = "{}") }
+                fun docs(vararg d: String) = d.joinToString(",", "[", "]") { """{"document":$it}""" }
+                return MockResponse(body = when {
+                    path.endsWith(":signInWithPassword") -> signedIn
+                    path == ":commit" -> {
+                        AppJson.parseToJsonElement(body).list("writes").forEach { w ->
+                            writes += (w.str("delete")?.let { "- $it" } ?: "leave ${w.str("update", "name")}").replace("projects/wavely-cf217/databases/(default)/documents/", "")
+                        }
+                        "{}"
+                    }
+                    path == ":runQuery" -> when {
+                        "sharedPlaylists" in body -> docs("""{"name":"d/own","fields":{"owner":{"stringValue":"u1"}}}""", """{"name":"d/other","fields":{"owner":{"stringValue":"u2"}}}""")
+                        "friendships" in body -> docs("""{"name":"d/u1_u2"}""")
+                        "\"to\"" in body -> docs("""{"name":"d/m1"}""")
+                        else -> "[]"
+                    }
+                    path == "/users/u1" -> """{"name":"d/u1","fields":{"friendCode":{"stringValue":"ABC"}}}"""
+                    path == "/sharedPlaylists/own/items" -> """{"documents":[{"name":"d/i1"}]}"""
+                    path.startsWith("/users/u1/") -> """{"documents":[{"name":"d/x"}]}"""
+                    else -> "{}"
+                })
+            }
+        }
+        return calls to writes
+    }
+
+    @Test
+    fun deletingRemovesEverything() = runBlocking {
+        val a = loggedIn()
+        val (calls, writes) = cloud { null }
+        a.delete("geheim")
+        assertEquals(
+            listOf(
+                "- sharedPlaylists/own/items/i1", "- sharedPlaylists/own", "leave sharedPlaylists/other", "- friendcodes/ABC", "- activity/u1",
+                "- friendships/u1_u2", "- inbox/m1", "- scores/u1", "- users/u1/plays/x", "- users/u1/playlists/x", "- users/u1/blocks/x",
+                "- users/u1/points/x", "- users/u1/state/x", "- users/u1",
+            ),
+            writes.toList(),
+        )
+        assertEquals("/id/accounts:delete", calls.last())
+        assertNull(account().session.value)
+    }
+
+    @Test
+    fun brokenDeletionKeepsTheAccount() = runBlocking {
+        val a = loggedIn()
+        // Falsches Passwort: nichts wird angefasst
+        val (first, _) = cloud { if (it.endsWith("signInWithPassword")) 400 else null }
+        assertEquals(true, runCatching { a.delete("falsch") }.isFailure)
+        assertEquals(1, first.size)
+        // Eigene Daten lassen sich nicht löschen: Das Konto bleibt für einen zweiten Versuch
+        val (calls, _) = cloud { if (it == "/users/u1/state") 503 else null }
+        assertEquals(true, runCatching { a.delete("geheim") }.exceptionOrNull()?.message?.startsWith("Das Löschen hat nicht ganz geklappt"))
+        assertFalse(calls.any { it.endsWith("accounts:delete") })
+        assertEquals("u1", account().session.value?.uid)
+        // Fremde Bereiche, die die Regeln sperren, halten das Löschen nicht auf
+        cloud { if (it == ":runQuery") 403 else null }
+        a.delete("geheim")
+        assertNull(a.session.value)
+    }
+
+    private fun reports(a: Account) = Reports(OkHttpClient(), a, "1.2", "Android 16 (Test)", server.url("fs").toString())
+
+    @Test
+    fun feedbackFitsTheRules() = runBlocking {
+        val a = account()
+        answer("{}")
+        reports(a).feedback(FeedbackKind.IDEA, "  Mehr Farben ", " ", withInfo = false)
+        val request = server.takeRequest()
+        assertNull(request.headers["Authorization"])
+        assertEquals("/fs/projects/wavely-cf217/databases/(default)/documents/feedback", request.target.substringBefore('?'))
+        val fields = AppJson.parseToJsonElement(request.body!!.utf8()).at("fields") as JsonObject
+        assertEquals(setOf("kind", "text", "contact", "createdAt", "uid", "version", "system"), fields.keys)
+        assertEquals("idea", fields.str("kind", "stringValue"))
+        assertEquals("Mehr Farben", fields.str("text", "stringValue"))
+        for (k in listOf("contact", "uid", "version", "system")) assertEquals(setOf("nullValue"), (fields[k] as JsonObject).keys)
+
+        val b = loggedIn()
+        answer("{}")
+        reports(b).feedback(FeedbackKind.BUG, "x".repeat(6000), "y".repeat(300), withInfo = true)
+        val second = server.takeRequest()
+        assertEquals("Bearer id1", second.headers["Authorization"])
+        val f = AppJson.parseToJsonElement(second.body!!.utf8()).at("fields")
+        assertEquals(5000, f.str("text", "stringValue")?.length)
+        assertEquals(200, f.str("contact", "stringValue")?.length)
+        assertEquals("u1", f.str("uid", "stringValue"))
+        assertEquals("Android 16 (Test)", f.str("system", "stringValue"))
+        answer("{}", 403)
+        assertEquals(true, runCatching { reports(b).feedback(FeedbackKind.BUG, "x", "", true) }.isFailure)
+    }
+
+    @Test
+    fun errorReportsNameNobody() = runBlocking {
+        val a = loggedIn()
+        answer("{}")
+        reports(a).error(app.wavely.android.core.ErrorReport("wiedergabe", "z".repeat(3000), null))
+        val request = server.takeRequest()
+        assertNull(request.headers["Authorization"])
+        assertEquals("errors", request.target.substringBefore('?').substringAfterLast('/'))
+        val f = AppJson.parseToJsonElement(request.body!!.utf8()).at("fields") as JsonObject
+        assertEquals(setOf("area", "message", "context", "version", "system", "uid", "createdAt"), f.keys)
+        assertEquals(setOf("nullValue"), (f["uid"] as JsonObject).keys)
+        assertEquals(2000, f.str("message", "stringValue")?.length)
+        assertEquals("", f.str("context", "stringValue"))
+    }
+
+    @Test
     fun valuesSurviveTheRoundTrip() {
         val v = AppJson.parseToJsonElement("""{"s":"1","i":12,"d":1.5,"b":true,"n":null,"l":[1,"a",{"x":[]}],"o":{"k":{}}}""") as JsonObject
         assertEquals(v, FirestoreValue.fromFields(FirestoreValue.toFields(v)))

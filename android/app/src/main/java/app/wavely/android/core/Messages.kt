@@ -18,6 +18,7 @@ class Messages {
     /** „<Was nicht ging>. <Hinweis>“ */
     fun problem(what: String, error: Throwable, action: String? = null, onAction: () -> Unit = {}) {
         android.util.Log.w("Wavely", what, error)
+        ErrorLog.report("meldung", what, error)
         show("$what. ${Problem.classify(error).hint()}", action, onAction)
     }
 }

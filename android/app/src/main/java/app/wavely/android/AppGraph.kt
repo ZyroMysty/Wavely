@@ -3,7 +3,11 @@ package app.wavely.android
 import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
+import android.os.Build
 import app.wavely.android.account.Account
+import app.wavely.android.account.AccountException
+import app.wavely.android.account.Reports
+import app.wavely.android.core.ErrorLog
 import app.wavely.android.core.Messages
 import app.wavely.android.core.model.Track
 import app.wavely.android.core.newHttpClient
@@ -19,8 +23,8 @@ import app.wavely.android.youtube.InnerTube
 import app.wavely.android.youtube.Likes
 import app.wavely.android.youtube.Matches
 import app.wavely.android.youtube.WebLogin
-import app.wavely.android.youtube.YtLogin
 import app.wavely.android.youtube.WebSolver
+import app.wavely.android.youtube.YtLogin
 import app.wavely.android.youtube.YtMusic
 import app.wavely.android.youtube.YtPlayer
 import app.wavely.android.youtube.YtStreams
@@ -53,6 +57,15 @@ class AppGraph(val app: Application) {
     val likes = Likes(youtube, ytLogin, messages, scope)
 
     val account = Account(files, http)
+    val reports = Reports(http, account, BuildConfig.VERSION_NAME, "Android ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL})")
+
+    /** Entwicklungsversionen schreiben nichts in die echte Datenbank */
+    val cloudWrites = !BuildConfig.DEBUG
+
+    /** Vor allem, was in die Datenbank schreibt oder etwas verschickt */
+    fun checkCloudWrites() {
+        if (!cloudWrites) throw AccountException("In der Entwicklungsversion ist das ausgeschaltet.")
+    }
 
     val player: PlayerController by lazy {
         PlayerController(
@@ -86,8 +99,20 @@ class AppGraph(val app: Application) {
 
     fun start() {
         scope.launch { player.events.filterIsInstance<PlayerEvent.Started>().collect { history.add(it.track) } }
+        startReports()
         features.forEach { it.start(this) }
     }
+}
+
+private fun AppGraph.startReports() {
+    if (cloudWrites) ErrorLog.send = { report ->
+        if (settings.value.errorReports) scope.launch {
+            // Nur welcher Song, nicht wie er heißt; eigene Dateien verraten schon mit dem Pfad zu viel
+            val song = player.state.value.track?.let { if (it.source == Track.LOCAL) "eigene Datei" else it.key }
+            runCatching { reports.error(report.copy(context = report.context ?: song?.let { "Song $it" })) }
+        }
+    }
+    ErrorLog.reportCrash(files.file(""))
 }
 
 class WavelyApp : Application() {
@@ -96,6 +121,7 @@ class WavelyApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ErrorLog.catchCrashes(File(filesDir, "wavely"), BuildConfig.VERSION_NAME)
         graph = AppGraph(this)
         graph.start()
     }

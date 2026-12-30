@@ -9,6 +9,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.wavely.android.core.Cause
+import app.wavely.android.core.ErrorLog
 import app.wavely.android.core.Problem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -44,6 +45,7 @@ class LoadModel<T>(private val block: suspend () -> T) : ViewModel() {
                 throw e
             } catch (e: Exception) {
                 android.util.Log.w("Wavely", "Seite laden", e)
+                ErrorLog.report("seite", "Seite laden", e)
                 if (quiet && _state.value is Load.Ready) return@launch
                 Load.Failed(Problem.diagnose(e))
             }

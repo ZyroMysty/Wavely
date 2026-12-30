@@ -35,15 +35,17 @@ Alles unter `app/src/main/java/app/wavely/android/`:
 | --- | --- |
 | `AppGraph.kt` | gemeinsame Bausteine, einmal je Prozess (`context.graph`) |
 | `Features.kt` | Liste aller Funktionen |
-| `core/` | `Feature` (Anmeldepunkte), `Messages` (kurze Meldungen), `Problem` (Fehler → verständlicher Satz), Http, Json |
+| `core/` | `Feature` (Anmeldepunkte), `Messages` (kurze Meldungen), `Problem` (Fehler → verständlicher Satz), `ErrorLog` (Fehlerberichte), Http, Json |
 | `core/model/` | `Track` – dasselbe JSON wie `native/src/player.rs` |
 | `core/store/` | JSON-Dateien im App-Ordner, Einstellungen (Schlüssel wie `native/src/store.rs`), Verlauf |
 | `core/ui/` | Farben, Symbole, gemeinsame Bausteine, `rememberLoad`/`LoadContent` für ladende Seiten |
 | `navigation/` | Rahmen mit unterer Leiste, `Nav` (wohin es geht), Song-Menü |
-| `player/` | `PlayQueue` (reine Logik), `PlayerController` (einziger Zugang zu ExoPlayer), `PlaybackService`, Datenquelle |
+| `player/` | `PlayQueue` (reine Logik), `PlayerController` (einziger Zugang zu ExoPlayer), `PlaybackService`, Datenquelle, `Leveler` (Lautstärke angleichen), `SleepTimer` |
 | `player/ui/` | Mini-Player, große Ansicht, Warteschlange |
-| `youtube/` | InnerTube-Anfragen, Auswertung, Anmeldung, Stream-Adressen, Likes, eigene Playlists |
-| `account/` | Wavely-Konto und `Firestore` (lesen, abfragen, `commit`) |
+| `youtube/` | InnerTube-Anfragen, Auswertung, Anmeldung, Stream-Adressen (`YtStreams`; Premium und ab 18: `YtPlayer`), Likes, eigene Playlists |
+| `account/` | Wavely-Konto, `Firestore` (lesen, abfragen, `commit`), `Reports` (Feedback und Fehlerberichte) |
+| `feature/home/` | Startseite: Weiterhören, Tagesmixe, Stimmungen, Neuerscheinungen, automatische Playlists |
+| `feature/lyrics/` | Songtexte von LRCLIB und YouTube Music |
 | `feature/…` | je Funktion ein Paket |
 
 ### Eine Funktion ausbauen
@@ -67,7 +69,6 @@ Noch leer:
 | Paket | Vorbild am PC | Anknüpfpunkte |
 | --- | --- | --- |
 | `feature/offline` | `offline.rs` | `localFile`, `graph.streams`, `ChunkedStream`, Einstellung `downloadQuality` |
-| `feature/lyrics` | `services/lyrics.rs` | `playerPanel`, `graph.player.position` |
 | `feature/recap` | `recap.rs` | `PlayerEvent.Finished` → `plays.jsonl` |
 | `feature/points` | `points.rs` | `PlayerEvent.Progress`/`Finished`, `account.firestore` |
 | `feature/friends` | `friends.rs` | `account.firestore`, `PlayerEvent.Started` |
@@ -83,6 +84,10 @@ Punkte zählen dieselben gehörten Songs (`plays.jsonl`), der Abgleich überträ
 - `PlayerController` nur im UI-Thread benutzen, ExoPlayer nie direkt.
 - Fehler über `Problem.diagnose` in einen Satz verwandeln; die technische Meldung gehört nur ins Protokoll.
 - Cookies, Tokens und Passwörter nie protokollieren. Der App-Ordner ist vom Backup ausgenommen.
+- Entwicklungsversionen und Tests schreiben nie in die echte Datenbank: vor jedem Schreiben `graph.cloudWrites`
+  prüfen (oder `graph.checkCloudWrites()`), Tests laufen gegen `MockWebServer`.
+- Fehlerberichte enthalten nichts Persönliches (`ErrorLog.clean`); in Meldungen keine Songtitel oder Namen schreiben.
+- Wer eine Liste abspielt, gibt einen `PlayContext` mit, sonst fehlt sie unter „Weiterhören“.
 - Dateien nur über `graph.files`, je Funktion eine eigene.
 - Texte auf Deutsch, einfach und ohne Fachbegriffe.
 
@@ -97,7 +102,9 @@ Punkte zählen dieselben gehörten Songs (`plays.jsonl`), der Abgleich überträ
 
 ## Bekannte Lücken
 
-- Songs „ab 18“ und Premium-Qualität gehen noch nicht (dafür müsste die Stream-Anfrage angemeldet sein).
-- Noch ohne Wirkung und deshalb nicht in den Einstellungen: `normalize`, `hideAiSongs`, `syncYouTubeHistory`, `errorReports`.
-- Startseite: Tagesmixe, Stimmungen und Neues von deinen Künstlern fehlen (`native/src/home.rs`).
-- Konto: Namen ändern, Konto löschen und das Profildokument (`touch_profile`) fehlen.
+- Premium-Qualität, Songs „ab 18“ und der YouTube-Verlauf sind ohne echtes Konto gebaut und noch nicht damit ausprobiert.
+- YouTube ändert sein Player-Skript öfter; dann kann `PlayerScript` die Adressen für Premium und „ab 18“ nicht mehr
+  entschlüsseln. Normale Songs laufen weiter über NewPipeExtractor.
+- Startseite: Eigene Wavely-Playlists fließen noch nicht in die Tagesmixe ein (`HomeState.own`), und „Speichern“ legt
+  Mixe nur als YouTube-Playlist an.
+- Die Songs für die Mixe kommen aus `stats/plays.jsonl`; solange niemand diese Datei schreibt, zählt nur der Verlauf.

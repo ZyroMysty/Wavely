@@ -47,8 +47,14 @@ import app.wavely.android.youtube.YtLoginState
 
 /** Einstellungen. Nur was die App schon kann – Schalter ohne Wirkung gehören nicht hierher. */
 object SettingsFeature : Feature {
-    override val screens = listOf(Screen("settings") { graph, nav, _ -> SettingsScreen(graph, nav) })
-    override val profileEntries = listOf(ProfileEntry("Einstellungen", Icons.Settings, "settings") { "Aussehen und Wiedergabe" })
+    override val screens = listOf(
+        Screen("settings") { graph, nav, _ -> SettingsScreen(graph, nav) },
+        Screen("feedback") { graph, nav, _ -> FeedbackScreen(graph, nav) },
+    )
+    override val profileEntries = listOf(
+        ProfileEntry("Einstellungen", Icons.Settings, "settings") { "Aussehen und Wiedergabe" },
+        ProfileEntry("Feedback", Icons.Feedback, "feedback") { "Fehler melden oder etwas wünschen" },
+    )
 }
 
 @Composable
@@ -86,6 +92,7 @@ private fun SettingsScreen(graph: AppGraph, nav: Nav) {
             Toggle("YouTube-Verlauf", "Gehörte Songs auch in deinem Verlauf bei YouTube Music eintragen, wenn du angemeldet bist", s.syncYouTubeHistory) { v -> set { it.copy(syncYouTubeHistory = v) } }
 
             SectionTitle("Über Wavely")
+            Toggle("Fehlerberichte", "Schickt bei Problemen die Fehlermeldung, die Nummer des Songs, die Version und das Handymodell an die Entwicklerin – ohne deinen Namen oder dein Konto", s.errorReports) { v -> set { it.copy(errorReports = v) } }
             ListRow(null, "Version", BuildConfig.VERSION_NAME)
             ListRow(null, "Freie Software", "Wavely für Android nutzt NewPipeExtractor (GPL-3), Media3, Jetpack Compose, Coil und OkHttp.")
         }

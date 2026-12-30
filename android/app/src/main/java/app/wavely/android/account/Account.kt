@@ -1,21 +1,26 @@
 package app.wavely.android.account
 
 import app.wavely.android.core.Cause
+import app.wavely.android.core.Problem
 import app.wavely.android.core.WavelyException
 import app.wavely.android.core.fetch
 import app.wavely.android.core.store.AppJson
 import app.wavely.android.core.store.JsonFiles
 import app.wavely.android.core.str
 import java.io.IOException
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.FormBody
@@ -98,6 +103,107 @@ class Account(
         }
     }
 
+    /** Anzeigenamen ändern */
+    suspend fun rename(name: String) {
+        val wanted = name.trim().ifEmpty { throw AccountException("Bitte einen Namen eingeben.") }
+        val token = idToken()
+        auth("update") {
+            put("idToken", token)
+            put("displayName", wanted)
+            put("returnSecureToken", false)
+        }
+        val renamed = _session.updateAndGet { it?.copy(name = wanted) } ?: return
+        files.write(FILE, renamed)
+        touchProfile()
+    }
+
+    /**
+     * Profil-Dokument `users/{uid}` mit Name, Registrierung und „zuletzt aktiv“ anlegen bzw. auffrischen.
+     * Keine E-Mail-Adresse im Dokument.
+     */
+    suspend fun touchProfile(now: Long = System.currentTimeMillis()) {
+        val session = _session.value ?: return
+        val path = "users/${session.uid}"
+        fun time(millis: Long) = Instant.ofEpochSecond(millis / 1000).toString()
+        val known = firestore.get(path)?.containsKey("createdAt") == true
+        // Registrierungsdatum aus dem Konto (für Konten von vor diesem Dokument)
+        val created = if (known) null else {
+            val token = idToken()
+            try {
+                auth("lookup") { put("idToken", token) }.str("users", 0, "createdAt")?.toLongOrNull()
+            } catch (_: AccountException) {
+                null
+            } ?: now
+        }
+        firestore.commit(Write.merge(path, buildJsonObject {
+            put("name", session.name)
+            put("lastActive", time(now))
+            created?.let { put("createdAt", time(it)) }
+        }))
+    }
+
+    /**
+     * Konto und alle Daten in der Cloud löschen (wie `delete_account` in `native/src/account.rs`). Bricht
+     * die Verbindung mittendrin ab, bleibt das Konto bestehen und man kann es noch einmal versuchen.
+     */
+    suspend fun delete(password: String) {
+        val session = _session.value ?: throw AccountException("Nicht angemeldet", Cause.LOGIN_EXPIRED)
+        val value = auth("signInWithPassword") {
+            put("email", session.email)
+            put("password", password)
+            put("returnSecureToken", true)
+        }
+        val uid = session.uid
+        val id = value.str("idToken").orEmpty()
+        tokenLock.withLock { token = Token(uid, id, System.nanoTime()) }
+        try {
+            // Gemeinsame Playlists: eigene löschen, aus fremden austreten
+            attempt {
+                for (list in firestore.query("sharedPlaylists", listOf(Filter("members", "ARRAY_CONTAINS", JsonPrimitive(uid))))) attempt {
+                    val path = "sharedPlaylists/${list.id}"
+                    if (list.data.str("owner") == uid) {
+                        firestore.commit(firestore.list("$path/items").map { Write.delete("$path/items/${it.id}") } + Write.delete(path))
+                    } else {
+                        firestore.commit(Write.merge(path, JsonObject(emptyMap()), emptyList()).removeFromArray("members", listOf(JsonPrimitive(uid))).onlyIfExists(true))
+                    }
+                }
+            }
+            // Freunde: Code, Aktivität, Freundschaften und Nachrichten; dazu der Punktestand
+            attempt { firestore.get("users/$uid").str("friendCode")?.let { firestore.commit(Write.delete("friendcodes/$it")) } }
+            attempt { firestore.commit(Write.delete("activity/$uid")) }
+            deleteFound("friendships", Filter("members", "ARRAY_CONTAINS", JsonPrimitive(uid)))
+            deleteFound("inbox", Filter("to", "EQUAL", JsonPrimitive(uid)))
+            deleteFound("inbox", Filter("from", "EQUAL", JsonPrimitive(uid)))
+            attempt { firestore.commit(Write.delete("scores/$uid")) }
+            for (name in listOf("plays", "playlists", "blocks", "points", "state")) {
+                firestore.commit(firestore.list("users/$uid/$name").map { Write.delete("users/$uid/$name/${it.id}") })
+            }
+            firestore.commit(Write.delete("users/$uid"))
+        } catch (e: IOException) {
+            val cause = Problem.classify(e)
+            throw AccountException("Das Löschen hat nicht ganz geklappt, dein Konto gibt es noch. ${cause.hint("Der Wavely-Server")}", cause)
+        }
+        auth("delete") { put("idToken", id) }
+        logout()
+    }
+
+    private suspend fun deleteFound(collection: String, filter: Filter) = attempt {
+        while (true) {
+            val found = firestore.query(collection, listOf(filter))
+            firestore.commit(found.map { Write.delete("$collection/${it.id}") })
+            if (found.size < 300) break
+        }
+    }
+
+    /** Was die Regeln verbieten, darf das Löschen nicht aufhalten; fehlt nur die Verbindung, später nochmal */
+    private suspend fun attempt(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: IOException) {
+            if (Problem.classify(e).temporary) throw e
+        }
+    }
+
     fun logout() {
         _session.value = null
         token = null
@@ -157,7 +263,7 @@ class Account(
         private const val MAX_AGE = 50L * 60 * 1_000_000_000
 
         /** Öffentlicher Wert des Wavely-Firebase-Projekts (kein Geheimnis; geschützt durch die Firestore-Regeln) */
-        private const val API_KEY = "AIzaSyD1Tu2lqe2vUPmUtWIUttDUfmXwwtlACEg"
+        internal const val API_KEY = "AIzaSyD1Tu2lqe2vUPmUtWIUttDUfmXwwtlACEg"
 
         /** Firebase-Fehlercodes in verständliche Sätze */
         fun error(message: String): AccountException = when (message.substringBefore(' ')) {
