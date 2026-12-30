@@ -15,7 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,10 +35,12 @@ import app.wavely.android.core.store.Settings
 import app.wavely.android.core.ui.Icons
 import app.wavely.android.core.ui.ListRow
 import app.wavely.android.core.ui.SectionTitle
+import app.wavely.android.core.ui.Toggle
 import app.wavely.android.core.ui.TopBar
 import app.wavely.android.core.ui.accents
 import app.wavely.android.core.ui.colors
 import app.wavely.android.core.ui.parseColor
+import app.wavely.android.feature.home.HomeOptions
 import app.wavely.android.navigation.Nav
 import app.wavely.android.navigation.Tab
 
@@ -61,6 +62,8 @@ private fun SettingsScreen(graph: AppGraph, nav: Nav) {
             AccentChoice(s.accent) { v -> set { it.copy(accent = v) } }
             Choice("Startseite beim Öffnen", Tab.entries.map { it.route to it.label }, s.startView.takeIf { v -> Tab.entries.any { it.route == v } } ?: "home") { v -> set { it.copy(startView = v) } }
 
+            HomeOptions(graph)
+
             SectionTitle("Wiedergabe")
             Toggle("Autoplay", "Am Ende der Warteschlange mit passender Musik weiterspielen", s.autoplay) { v -> set { it.copy(autoplay = v) } }
             Toggle("Kluger Zufall", "Künstler abwechseln, kürzlich Gehörtes später", s.smartShuffle) { v -> set { it.copy(smartShuffle = v) } }
@@ -74,10 +77,6 @@ private fun SettingsScreen(graph: AppGraph, nav: Nav) {
         }
     }
 }
-
-@Composable
-private fun Toggle(title: String, text: String, on: Boolean, set: (Boolean) -> Unit) =
-    ListRow(null, title, text, onClick = { set(!on) }) { Switch(on, set, Modifier.padding(start = 12.dp)) }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

@@ -39,6 +39,7 @@ import app.wavely.android.core.ui.colors
 import app.wavely.android.core.ui.listPadding
 import app.wavely.android.core.ui.rememberLoad
 import app.wavely.android.navigation.Nav
+import app.wavely.android.player.PlayContext
 import app.wavely.android.youtube.YtCollection
 
 @Composable
@@ -48,6 +49,7 @@ fun ArtistScreen(graph: AppGraph, nav: Nav, id: String) {
     Column(Modifier.fillMaxSize()) {
         TopBar("Künstler", nav::back)
         LoadContent(model) { artist ->
+            val from = PlayContext("artist/$id", artist.name, "Künstler", artist.imageUrl)
             LazyColumn(contentPadding = listPadding) {
                 item {
                     Box(Modifier.fillMaxWidth().height(220.dp)) {
@@ -62,8 +64,8 @@ fun ArtistScreen(graph: AppGraph, nav: Nav, id: String) {
                 if (artist.tracks.isNotEmpty()) {
                     item {
                         Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            PrimaryButton("Abspielen", { graph.player.playList(artist.tracks) }, Modifier.weight(1f), Icons.Play)
-                            SecondaryButton("Zufall", { graph.player.playShuffled(artist.tracks) }, Modifier.weight(1f), Icons.Shuffle)
+                            PrimaryButton("Abspielen", { graph.player.playList(artist.tracks, from = from) }, Modifier.weight(1f), Icons.Play)
+                            SecondaryButton("Zufall", { graph.player.playShuffled(artist.tracks, from) }, Modifier.weight(1f), Icons.Shuffle)
                         }
                     }
                     item {
@@ -71,7 +73,7 @@ fun ArtistScreen(graph: AppGraph, nav: Nav, id: String) {
                         SectionTitle("Beliebte Songs", action = if (all != null) "Alle" else null) { all?.let { nav.collection("playlist", it) } }
                     }
                     itemsIndexed(artist.tracks) { i, track ->
-                        TrackRow(track, { graph.player.playList(artist.tracks, i) }, { nav.showMenu(track) }, playing = player.track?.sameAs(track) == true)
+                        TrackRow(track, { graph.player.playList(artist.tracks, i, from) }, { nav.showMenu(track) }, playing = player.track?.sameAs(track) == true)
                     }
                 }
                 collections("Alben", artist.albums, nav)

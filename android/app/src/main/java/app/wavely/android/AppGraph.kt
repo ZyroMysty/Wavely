@@ -45,7 +45,7 @@ class AppGraph(val app: Application) {
     val history = History(files, scope, Dispatchers.IO)
 
     val ytLogin = YtLogin(files, http) { WebLogin.refresh(app) }
-    val youtube = YtMusic(InnerTube(http) { ytLogin.cookies }, ytLogin)
+    val youtube = YtMusic(InnerTube(http) { ytLogin.cookies }, ytLogin) { settings.value.hideAiSongs }
     val streams = YtStreams(http) { settings.value.streamQuality }
     val matches = Matches(files, youtube::searchTracks)
     val likes = Likes(youtube, ytLogin, messages, scope)

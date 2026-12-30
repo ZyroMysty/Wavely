@@ -16,6 +16,8 @@ data class YtCollection(
     val editable: Boolean = false,
     /** Alben: Single oder EP */
     val single: Boolean = false,
+    /** Alben: Erscheinungsjahr, falls es dabeisteht */
+    val year: Int? = null,
 )
 
 data class YtCollectionDetail(val info: YtCollection, val tracks: List<Track>)
@@ -52,6 +54,9 @@ data class YtLibrary(val playlists: List<YtCollection>, val albums: List<YtColle
 data class YtAccount(val name: String?, val handle: String?, val photoUrl: String?)
 
 data class YtHome(val top: List<Track>, val trending: List<Track>, val artists: List<YtArtistCard>, val newAlbums: List<YtCollection>)
+
+/** Stimmung ([mood]) oder Genre; [params] führt zu den Playlists dazu */
+data class YtMood(val name: String, val params: String, val mood: Boolean)
 
 data class YtLyrics(val text: String, val source: String)
 

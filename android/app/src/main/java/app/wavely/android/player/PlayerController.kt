@@ -54,9 +54,24 @@ data class PlayerState(
     val error: String? = null,
     /** Beim Fehler: „Erneut versuchen“ zeigen */
     val errorRetry: Boolean = false,
+    /** Woher die Warteschlange stammt (`null` = einzelne Songs, Suche, Verlauf) */
+    val from: PlayContext? = null,
 ) {
     val track: Track? get() = queue.current
 }
+
+/**
+ * Playlist, Album, Künstler, Radio …, aus dem gerade gespielt wird – für „Weiterhören“ auf der
+ * Startseite. Absichtlich ohne `equals`: Jeder Start ist ein eigener.
+ */
+class PlayContext(
+    /** Bleibt für dieselbe Liste gleich, z. B. „album/<id>“ */
+    val key: String,
+    val title: String,
+    /** Art der Liste: „Album“, „Playlist“, „Radio“ … */
+    val subtitle: String,
+    val art: String? = null,
+)
 
 /** Ereignisse für Verlauf, Punkte, Rückblick, Abgleich … */
 sealed interface PlayerEvent {
@@ -194,27 +209,31 @@ class PlayerController(
         }
     }
 
-    fun playList(tracks: List<Track>, index: Int = 0) {
+    /** [from]: Liste für „Weiterhören“; ohne sie zählen die Songs einzeln */
+    fun playList(tracks: List<Track>, index: Int = 0, from: PlayContext? = null) {
         if (tracks.isEmpty() || intercepted(PlayerCommand.PlayList(tracks, index))) return
         finishListening()
-        load(queue.start(tracks, index.coerceIn(tracks.indices)) { rest, first -> order(rest, first) }, 0.0)
+        load(queue.start(tracks, index.coerceIn(tracks.indices)) { rest, first -> order(rest, first) }, 0.0, from)
         play(direct = true)
     }
 
     /** Liste gemischt abspielen (schaltet den Zufall ein) */
-    fun playShuffled(tracks: List<Track>) {
+    fun playShuffled(tracks: List<Track>, from: PlayContext? = null) {
         if (tracks.isEmpty()) return
         val first = order(tracks, null).first()
         if (!queue.shuffle) setQueue(queue.copy(shuffle = true))
-        playList(tracks, tracks.indexOf(first).coerceAtLeast(0))
+        playList(tracks, tracks.indexOf(first).coerceAtLeast(0), from)
     }
 
     /** Fertigen Stand übernehmen, z. B. „Am PC gehört … Weiterhören“ */
-    fun playQueue(next: PlayQueue, position: Double, play: Boolean = true) {
+    fun playQueue(next: PlayQueue, position: Double, play: Boolean = true, from: PlayContext? = null) {
         finishListening()
-        load(next, position)
+        load(next, position, from)
         if (play) play(direct = true)
     }
+
+    /** Nach einem Neustart: Die wiederhergestellte Warteschlange gehört zu dieser Liste */
+    fun restoreContext(from: PlayContext) = _state.update { it.copy(from = from) }
 
     fun toggle() = if (_state.value.playing) pause() else play()
 
@@ -308,13 +327,13 @@ class PlayerController(
         exo.play()
     }
 
-    private fun load(next: PlayQueue, position: Double) {
+    private fun load(next: PlayQueue, position: Double, from: PlayContext?) {
         recovery?.cancel()
         retried = false
         startPending = true
         errors.reset()
-        _state.value = PlayerState(queue = next, duration = next.current?.duration ?: 0.0)
         _position.value = position
+        _state.value = PlayerState(queue = next, duration = next.current?.duration ?: 0.0, from = from)
         exo.stop()
         exo.repeatMode = mode(next.repeat)
         exo.setMediaItems(next.tracks.map(::mediaItem), next.index.coerceAtLeast(0), (position * 1000).toLong())
@@ -382,11 +401,11 @@ class PlayerController(
             startPending = true
             retried = false
             val index = exo.currentMediaItemIndex
+            _position.value = exo.currentPosition / 1000.0
             _state.update { s ->
                 val q = s.queue.copy(index = index.coerceAtMost(s.queue.tracks.lastIndex))
                 s.copy(queue = q, duration = q.current?.duration ?: 0.0, error = null, errorRetry = false)
             }
-            _position.value = exo.currentPosition / 1000.0
             sync()
             saveResume()
             if (exo.isPlaying) started()

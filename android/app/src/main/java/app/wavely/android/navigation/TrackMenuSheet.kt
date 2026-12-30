@@ -32,6 +32,7 @@ import app.wavely.android.core.ui.Icons
 import app.wavely.android.core.ui.ListRow
 import app.wavely.android.core.ui.colors
 import app.wavely.android.features
+import app.wavely.android.player.PlayContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -95,14 +96,15 @@ fun TrackMenuSheet(graph: AppGraph, nav: Nav, menu: TrackMenu) {
 }
 
 /** Radio zu einem Song: er selbst und danach ähnliche */
-fun startRadio(graph: AppGraph, track: Track) {
+fun startRadio(graph: AppGraph, track: Track, title: String = "Radio: ${track.title}") {
     graph.scope.launch {
         try {
-            graph.player.playList(listOf(track) + graph.youtube.radio(graph.matches.videoId(track)))
+            val songs = listOf(track) + graph.youtube.radio(graph.matches.videoId(track))
+            graph.player.playList(songs, from = PlayContext("radio/${track.key}", title, "Radio", track.artworkUrl))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            graph.messages.problem("Das Radio ließ sich nicht starten", e, "Nochmal") { startRadio(graph, track) }
+            graph.messages.problem("Das Radio ließ sich nicht starten", e, "Nochmal") { startRadio(graph, track, title) }
         }
     }
 }

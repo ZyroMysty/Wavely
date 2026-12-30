@@ -95,4 +95,34 @@ class YtLiveTest {
         println(error)
         assertEquals(Cause.UNAVAILABLE, Problem.classify(error))
     }
+
+    @Test
+    fun moods() = runBlocking {
+        val moods = music.moods()
+        println(moods.map { "${it.name}${if (it.mood) "" else " (Genre)"}" })
+        app.wavely.android.feature.home.Mood.entries.forEach { m -> assertTrue(m.label, m.find(moods) != null) }
+        val tracks = music.moodTracks(app.wavely.android.feature.home.Mood.CHILL.find(moods)!!.params)
+        println("${tracks.size}: ${tracks.take(5).map { it.title }}")
+        assertTrue(tracks.size >= 30)
+    }
+
+    @Test
+    fun artistReleases() = runBlocking {
+        val card = music.search("Eminem").artists.first()
+        val list = music.artistReleases(card.id)
+        println(list.take(5))
+        assertTrue(list.any { it.year != null } && list.all { it.subtitle!!.contains("Eminem") })
+        val date = music.releaseDate(list.first().id)
+        println(java.time.Instant.ofEpochMilli(date!!))
+    }
+
+    @Test
+    fun hidesUnpopularAndAi() = runBlocking {
+        val strict = YtMusic(InnerTube(http) { login.cookies }, login) { true }
+        val all = music.search("ai song suno").tracks
+        val some = strict.search("ai song suno").tracks
+        println("${all.size} -> ${some.size}: ${some.map { it.title }}")
+        assertTrue(some.size < all.size && some.none(::looksLikeAi))
+        assertTrue(strict.search("Eminem Not Afraid").tracks.any { it.title == "Not Afraid" })
+    }
 }

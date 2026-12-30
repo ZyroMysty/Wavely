@@ -39,6 +39,7 @@ import app.wavely.android.core.ui.formatTime
 import app.wavely.android.core.ui.listPadding
 import app.wavely.android.core.ui.rememberLoad
 import app.wavely.android.navigation.Nav
+import app.wavely.android.player.PlayContext
 import app.wavely.android.youtube.LIKED_ID
 import app.wavely.android.youtube.YtCollection
 import app.wavely.android.youtube.YtCollectionDetail
@@ -54,13 +55,14 @@ fun CollectionScreen(graph: AppGraph, nav: Nav, kind: String, id: String) {
         TopBar(if (kind == "album") "Album" else "Playlist", nav::back)
         LoadContent(model) { detail ->
             val tracks = detail.tracks
+            val from = PlayContext("$kind/$id", detail.info.title, if (kind == "album") "Album" else "Playlist", detail.info.artworkUrl)
             LazyColumn(contentPadding = listPadding) {
-                item { CollectionHeader(detail.info, tracks, { graph.player.playList(tracks) }, { graph.player.playShuffled(tracks) }) }
+                item { CollectionHeader(detail.info, tracks, { graph.player.playList(tracks, from = from) }, { graph.player.playShuffled(tracks, from) }) }
                 if (tracks.isEmpty()) item { Notice(Icons.Music, "Noch keine Songs", null) }
                 itemsIndexed(tracks) { i, track ->
                     TrackRow(
                         track,
-                        onClick = { graph.player.playList(tracks, i) },
+                        onClick = { graph.player.playList(tracks, i, from) },
                         onMenu = {
                             nav.showMenu(track, if (detail.info.editable && id != LIKED_ID) listOf(TrackAction("Aus dieser Playlist entfernen", Icons.Trash) { remove(graph, model, id, track) }) else emptyList())
                         },
