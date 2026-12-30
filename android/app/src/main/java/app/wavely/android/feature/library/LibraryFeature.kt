@@ -38,6 +38,7 @@ import app.wavely.android.core.ui.rememberLoad
 import app.wavely.android.feature.offline.offlineSummary
 import app.wavely.android.feature.playlists.playlists
 import app.wavely.android.feature.playlists.wavelyPlaylists
+import app.wavely.android.feature.sharedplaylists.SharedInvitations
 import app.wavely.android.navigation.Nav
 import app.wavely.android.youtube.LIKED_ID
 import app.wavely.android.youtube.NewPlaylistDialog
@@ -70,6 +71,7 @@ private fun LibraryScreen(graph: AppGraph, nav: Nav) {
                     ListRow(Icons.Download, "Offline-Songs", offlineSummary(graph), onClick = { nav.go("offline") })
                 }
             }
+            item(span = full) { SharedInvitations(graph, nav) }
             wavelyPlaylists(nav, wavely) { creating = true }
             when (library) {
                 null -> item(span = full) {

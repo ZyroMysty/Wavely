@@ -44,6 +44,12 @@ import app.wavely.android.feature.browse.CollectionHeader
 import app.wavely.android.feature.offline.OfflineCollection
 import app.wavely.android.feature.offline.OfflineRow
 import app.wavely.android.feature.offline.offline
+import app.wavely.android.feature.sharedplaylists.SharedAsk
+import app.wavely.android.feature.sharedplaylists.SharedDialog
+import app.wavely.android.feature.sharedplaylists.SharedInfo
+import app.wavely.android.feature.sharedplaylists.addedByText
+import app.wavely.android.feature.sharedplaylists.sharedMembers
+import app.wavely.android.feature.sharedplaylists.sharedMenu
 import app.wavely.android.navigation.Nav
 import app.wavely.android.youtube.YtCollection
 
@@ -78,14 +84,19 @@ fun PlaylistScreen(graph: AppGraph, nav: Nav, id: String) {
 
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    var ask by remember { mutableStateOf<SharedAsk?>(null) }
+    val me = all.me.uid
+    val shared = playlist.shared
+    val sharedEntries = sharedMenu(graph, playlist, me) { ask = it }
 
     Column(Modifier.fillMaxSize()) {
-        TopBar("Wavely-Playlist", nav::back) {
+        TopBar(if (shared != null) "Gemeinsame Playlist" else "Wavely-Playlist", nav::back) {
             Menu(
                 buildList {
+                    addAll(sharedEntries)
                     if (all.isMine(playlist)) {
                         add(MenuEntry("Umbenennen", Icons.Edit) { renaming = true })
-                        add(MenuEntry("Löschen", Icons.Trash) { deleting = true })
+                        add(MenuEntry("Löschen", Icons.Trash) { if (shared != null) ask = SharedAsk.Delete else deleting = true })
                     }
                 },
             )
@@ -96,6 +107,7 @@ fun PlaylistScreen(graph: AppGraph, nav: Nav, id: String) {
                 val info = YtCollection(id, "wavely", playlist.name, if (hidden > 0) "$hidden doppelt ausgeblendet" else null, playlist.artwork)
                 CollectionHeader(info, tracks, { graph.player.playList(graph.offline.playable(tracks)) }, { graph.player.playShuffled(graph.offline.playable(tracks)) })
             }
+            if (shared != null) item(key = "shared") { SharedInfo(graph, shared, me) }
             if (tracks.isNotEmpty()) item(key = "offline") { OfflineRow(graph, OfflineCollection(id, OfflineCollection.WAVELY, playlist.name, artworkUrl = playlist.artwork), playlist.items.map { it.track }) }
             if (shown.isEmpty()) item(key = "empty") { Notice(Icons.Music, "Noch leer", "Füge Songs über ⋮ → „Zu Playlist hinzufügen“ hinzu.") }
             if (shown.size > 1) {
@@ -123,15 +135,18 @@ fun PlaylistScreen(graph: AppGraph, nav: Nav, id: String) {
                         },
                     ),
                     playing = player.track?.sameAs(item.track) == true,
+                    note = addedByText(item, me),
                 ) {
                     if (item.track.id in offline.done) Icon(Icons.Downloaded, "Offline gespeichert", Modifier.size(18.dp), tint = colors.textDim)
                     if (movable) reorder.Handle(key)
                 }
             }
+            if (shared != null) sharedMembers(playlist, shared, me) { ask = it }
         }
     }
 
     if (renaming) RenameDialog(playlist, { store.rename(id, it) }) { renaming = false }
+    ask?.let { SharedDialog(graph, nav, playlist, it) { ask = null } }
     if (deleting) {
         ConfirmDialog("Playlist löschen?", "„${playlist.name}“ wird auf allen deinen Geräten gelöscht.", "Löschen", {
             nav.back()
