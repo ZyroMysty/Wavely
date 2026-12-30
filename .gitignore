@@ -9,3 +9,13 @@ Thumbs.db
 .vscode/
 .idea/
 native/bin/
+
+# Android
+android/local.properties
+android/.gradle/
+android/.kotlin/
+*.apk
+*.aab
+*.jks
+*.keystore
+keystore.properties
