@@ -1,5 +1,6 @@
 package app.wavely.android.account
 
+import app.wavely.android.BuildConfig
 import app.wavely.android.core.Cause
 import app.wavely.android.core.HttpResult
 import app.wavely.android.core.WavelyException
@@ -47,7 +48,7 @@ data class Filter(val field: String, val op: String, val value: JsonElement) {
 class Firestore(
     private val http: OkHttpClient,
     private val token: suspend () -> String,
-    private val base: String = "https://firestore.googleapis.com/v1",
+    private val base: String = LIVE,
 ) {
     /** Dokument lesen (`null`, wenn es das nicht gibt) */
     suspend fun get(path: String): JsonObject? {
@@ -117,6 +118,7 @@ class Firestore(
 
     /** Änderungen schreiben; bis 400 gelten zusammen oder gar nicht, mehr gehen in mehreren Schritten hinaus */
     suspend fun commit(writes: List<Write>) {
+        if (writes.isNotEmpty()) noTestWrites(base == LIVE)
         for (chunk in writes.chunked(400)) {
             json(send(request("documents:commit").post(buildJsonObject { put("writes", JsonArray(chunk.map { it.json })) })))
         }
@@ -152,9 +154,15 @@ class Firestore(
     }
 
     companion object {
+        const val LIVE = "https://firestore.googleapis.com/v1"
         const val PROJECT = "wavely-cf217"
         fun name(path: String) = "projects/$PROJECT/databases/(default)/documents/$path"
     }
+}
+
+/** Entwicklungsversionen und Tests schreiben nie in die echte Datenbank ([live]) */
+fun noTestWrites(live: Boolean) {
+    if (live && BuildConfig.DEBUG) throw AccountException("In der Entwicklungsversion ist das ausgeschaltet.", Cause.SERVICE_DOWN)
 }
 
 /** Eine Änderung für [Firestore.commit] */

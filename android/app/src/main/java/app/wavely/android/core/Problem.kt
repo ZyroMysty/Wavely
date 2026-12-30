@@ -12,20 +12,21 @@ import kotlinx.coroutines.withContext
  * Protokoll, nie in die Oberfläche.
  */
 enum class Cause {
-    OFFLINE, REFUSED, UNAVAILABLE, AGE_RESTRICTED, LOGIN_EXPIRED, SERVICE_DOWN, OTHER;
+    OFFLINE, REFUSED, UNAVAILABLE, AGE_RESTRICTED, AGE_UNVERIFIED, LOGIN_EXPIRED, SERVICE_DOWN, OTHER;
 
     /** Lohnt es sich, gleich still noch einmal zu versuchen? */
     val temporary get() = this == OFFLINE || this == REFUSED || this == SERVICE_DOWN
 
     /** Hilft „Erneut versuchen“ überhaupt? */
-    val retryable get() = this != UNAVAILABLE && this != AGE_RESTRICTED
+    val retryable get() = this != UNAVAILABLE && this != AGE_RESTRICTED && this != AGE_UNVERIFIED
 
     /** Kurzer Satz: was ist los und was kann man tun */
     fun hint(service: String = "YouTube"): String = when (this) {
         OFFLINE -> "Keine Internetverbindung – prüfe WLAN oder mobile Daten."
         REFUSED -> "$service blockt gerade – in ein paar Minuten nochmal versuchen."
         UNAVAILABLE -> "Nicht verfügbar – gelöscht, privat oder in deinem Land gesperrt."
-        AGE_RESTRICTED -> "Ab 18 – das kann Wavely am Handy noch nicht abspielen."
+        AGE_RESTRICTED -> "Ab 18 – melde dich dafür im Profil bei YouTube Music an."
+        AGE_UNVERIFIED -> "Ab 18 – YouTube verlangt dafür einen Altersnachweis in deinem Google-Konto."
         LOGIN_EXPIRED -> "Die Anmeldung bei $service ist abgelaufen – bitte neu anmelden."
         SERVICE_DOWN -> "$service ist gerade nicht erreichbar – später nochmal versuchen."
         OTHER -> "Etwas ist schiefgelaufen – bitte nochmal versuchen."
@@ -36,7 +37,8 @@ enum class Cause {
         OFFLINE -> "Kein Internet – Verbindung prüfen"
         REFUSED -> "$service blockt gerade – später nochmal"
         UNAVAILABLE -> "Nicht verfügbar oder in deinem Land gesperrt"
-        AGE_RESTRICTED -> "Ab 18 – hier nicht abspielbar"
+        AGE_RESTRICTED -> "Ab 18 – dafür bei YouTube Music anmelden"
+        AGE_UNVERIFIED -> "Ab 18 – Altersnachweis im Google-Konto fehlt"
         LOGIN_EXPIRED -> "Anmeldung bei $service abgelaufen"
         SERVICE_DOWN -> "$service nicht erreichbar – später nochmal"
         OTHER -> "Konnte nicht geladen werden"

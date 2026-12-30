@@ -10,6 +10,16 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
+private val WORD = Regex("[^\\p{L}\\p{N}]+")
+
+/**
+ * YouTube kennzeichnet KI-Songs nicht. Deshalb zählen „KI“, „AI“, „A.I.“, „Suno“ und „Udio“ als eigenes
+ * Wort in Titel, Künstler oder Album; „KI“ und „AI“ nur großgeschrieben, damit z. B. die Sängerin „Ai“ bleibt.
+ */
+fun looksLikeAi(track: Track): Boolean = (listOfNotNull(track.title, track.artist, track.album) + track.artists.map { it.name }).any { text ->
+    "A.I." in text || text.split(WORD).any { it == "KI" || it == "AI" || it.equals("suno", true) || it.equals("udio", true) }
+}
+
 /** Eintrag einer Liste oder Kachel */
 sealed interface YtItem {
     /** [video]: Musikvideo statt der reinen Tonspur */
@@ -205,6 +215,7 @@ object YtParser {
                 subtitle = listOfNotNull(artist, year).joinToString(SEPARATOR_OUT).takeIf { it.isNotEmpty() },
                 artworkUrl = artwork,
                 single = if (type != null) type != "Album" else ctx.single,
+                year = year?.toInt(),
             ),
         )
     }

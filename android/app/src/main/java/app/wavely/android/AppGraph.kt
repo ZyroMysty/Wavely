@@ -2,8 +2,13 @@ package app.wavely.android
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.os.Build
 import app.wavely.android.account.Account
+import app.wavely.android.account.AccountException
+import app.wavely.android.account.Reports
 import app.wavely.android.core.Device
+import app.wavely.android.core.ErrorLog
 import app.wavely.android.core.Messages
 import app.wavely.android.core.model.Track
 import app.wavely.android.core.newHttpClient
@@ -20,17 +25,16 @@ import app.wavely.android.youtube.InnerTube
 import app.wavely.android.youtube.Likes
 import app.wavely.android.youtube.Matches
 import app.wavely.android.youtube.WebLogin
+import app.wavely.android.youtube.WebSolver
 import app.wavely.android.youtube.YtLogin
 import app.wavely.android.youtube.YtMusic
+import app.wavely.android.youtube.YtPlayer
 import app.wavely.android.youtube.YtStreams
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -49,12 +53,23 @@ class AppGraph(val app: Application) {
     val plays = PlayLog(files)
 
     val ytLogin = YtLogin(files, http) { WebLogin.refresh(app) }
-    val youtube = YtMusic(InnerTube(http) { ytLogin.cookies }, ytLogin)
-    val streams = YtStreams(http) { settings.value.streamQuality }
+    private val tube = InnerTube(http) { ytLogin.cookies }
+    val youtube = YtMusic(tube, ytLogin) { settings.value.hideAiSongs }
+    val ytPlayer = YtPlayer(http, tube, ytLogin, WebSolver(app, http, scope))
+    val streams = YtStreams(http, ytPlayer) { settings.value.run { if (onMobileData()) streamQualityMobile else streamQuality } }
     val matches = Matches(files, youtube::searchTracks)
     val likes = Likes(youtube, ytLogin, messages, scope)
 
     val account = Account(files, http)
+    val reports = Reports(http, account, BuildConfig.VERSION_NAME, "Android ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL})")
+
+    /** Entwicklungsversionen schreiben nichts in die echte Datenbank */
+    val cloudWrites = !BuildConfig.DEBUG
+
+    /** Vor allem, was etwas verschickt oder am Konto ändert; [Firestore] und die Räume passen selbst auf */
+    fun checkCloudWrites() {
+        if (!cloudWrites) throw AccountException("In der Entwicklungsversion ist das ausgeschaltet.")
+    }
 
     val player: PlayerController by lazy {
         PlayerController(
@@ -73,6 +88,9 @@ class AppGraph(val app: Application) {
         )
     }
 
+    /** Mobile Daten oder ein Hotspot mit begrenztem Volumen */
+    private fun onMobileData() = app.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+
     private suspend fun localFile(track: Track): File? =
         track.path?.let(::File)?.takeIf { it.exists() } ?: features.firstNotNullOfOrNull { it.localFile(this, track) }
 
@@ -80,14 +98,26 @@ class AppGraph(val app: Application) {
     suspend fun audioSource(track: Track): AudioSource {
         localFile(track)?.let { return AudioSource.LocalFile(it) }
         val id = matches.videoId(track)
-        return AudioSource.Stream { refresh -> streams.get(id, refresh) }
+        return AudioSource.Stream { refresh, start -> streams.get(id, refresh, start) }
     }
 
     fun start() {
         scope.launch { player.events.filterIsInstance<PlayerEvent.Started>().collect { history.add(it.track) } }
-        scope.launch { settings.state.map { it.streamQuality }.distinctUntilChanged().drop(1).collect { streams.clear() } }
+        startReports()
         features.forEach { it.start(this) }
+        connectFeatures(this)
     }
+}
+
+private fun AppGraph.startReports() {
+    if (cloudWrites) ErrorLog.send = { report ->
+        if (settings.value.errorReports) scope.launch {
+            // Nur welcher Song, nicht wie er heißt; eigene Dateien verraten schon mit dem Pfad zu viel
+            val song = player.state.value.track?.let { if (it.source == Track.LOCAL) "eigene Datei" else it.key }
+            runCatching { reports.error(report.copy(context = report.context ?: song?.let { "Song $it" })) }
+        }
+    }
+    ErrorLog.reportCrash(files.file(""))
 }
 
 class WavelyApp : Application() {
@@ -96,6 +126,7 @@ class WavelyApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ErrorLog.catchCrashes(File(filesDir, "wavely"), BuildConfig.VERSION_NAME)
         graph = AppGraph(this)
         graph.start()
     }

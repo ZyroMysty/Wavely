@@ -21,6 +21,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // Zum Ausprobieren auf dem Handy; für Veröffentlichungen braucht es einen eigenen, dauerhaften Schlüssel
+            if (project.hasProperty("testKey")) signingConfig = signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

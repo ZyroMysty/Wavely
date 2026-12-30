@@ -17,6 +17,7 @@ import app.wavely.android.core.ui.Icons
 import app.wavely.android.core.ui.ListRow
 import app.wavely.android.feature.playlists.playlists
 import app.wavely.android.feature.playlists.songs
+import app.wavely.android.navigation.Nav
 import app.wavely.android.youtube.YtStreams
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -40,17 +41,11 @@ object OfflineFeature : Feature {
     )
     override val profileEntries = listOf(ProfileEntry("Offline-Songs", Icons.Download, "offline") { offlineSummary(it) })
 
-    /** Ohne Internet führt die Startseite zu dem, was trotzdem geht */
-    override val homeSection: @Composable (AppGraph, app.wavely.android.navigation.Nav) -> Unit = { graph, nav ->
-        val online by graph.device.online.collectAsStateWithLifecycle()
-        if (!online) ListRow(Icons.Downloaded, "Kein Internet", "Deine Offline-Songs laufen trotzdem – hier antippen", onClick = { nav.go("offline") })
-    }
-
     override fun start(graph: AppGraph) {
         offline = Offline(graph.files, graph.scope, Dispatchers.IO, graph.messages, { graph.device.online.value }) { load(graph) }
         // Eigene Adressen, weil die Download-Qualität eine andere sein kann als beim Streamen
-        val streams = YtStreams(graph.http) { graph.settings.value.downloadQuality }
-        downloader = Downloader(offline, graph.http, graph.matches::videoId, streams::get) { t, cause ->
+        val streams = YtStreams(graph.http, graph.ytPlayer) { graph.settings.value.downloadQuality }
+        downloader = Downloader(offline, graph.http, graph.matches::videoId, { id, refresh -> streams.get(id, refresh) }) { t, cause ->
             graph.messages.show("„${t.title}“ ließ sich nicht offline speichern. ${cause.hint()}")
         }
         SingletonImageLoader.setSafe { context -> ImageLoader.Builder(context).components { add(OfflineCovers(offline::cover)) }.build() }
@@ -59,7 +54,6 @@ object OfflineFeature : Feature {
         graph.scope.launch {
             graph.settings.state.map { it.downloadWifiOnly }.distinctUntilChanged().drop(1).collect { if (offline.value.pending.isNotEmpty()) load(graph, restart = true) }
         }
-        graph.scope.launch { graph.settings.state.map { it.downloadQuality }.distinctUntilChanged().drop(1).collect { streams.clear() } }
         // Gespeicherte Wavely-Playlists bleiben aktuell
         graph.scope.launch {
             graph.playlists.state.collect { all ->
@@ -120,6 +114,13 @@ object OfflineFeature : Feature {
 }
 
 val AppGraph.offline: Offline get() = OfflineFeature.offline
+
+/** Ohne Internet führt die Startseite ganz oben zu dem, was trotzdem geht */
+@Composable
+fun OfflineHint(graph: AppGraph, nav: Nav) {
+    val online by graph.device.online.collectAsStateWithLifecycle()
+    if (!online) ListRow(Icons.Downloaded, "Kein Internet", "Deine Offline-Songs laufen trotzdem – hier antippen", onClick = { nav.go("offline") })
+}
 
 @Composable
 fun offlineSummary(graph: AppGraph): String {

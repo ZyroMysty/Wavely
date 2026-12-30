@@ -8,9 +8,14 @@ import app.wavely.android.core.list
 import app.wavely.android.core.model.ArtistRef
 import app.wavely.android.core.model.Track
 import app.wavely.android.core.str
+import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -20,13 +25,18 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
 /** YouTube Music: Suche, Seiten, Bibliothek und Bearbeiten (wie `native/src/services/ytm.rs`) */
-class YtMusic(private val tube: InnerTube, private val login: YtLogin) {
+class YtMusic(
+    private val tube: InnerTube,
+    private val login: YtLogin,
+    /** Einstellung „KI-Songs ausblenden“: wirkt auf Suche, Radio, Startseite und Stimmungen */
+    private val hideAi: () -> Boolean = { false },
+) {
     val loggedIn get() = login.state.value == YtLoginState.LOGGED_IN
 
     // --- Suche -----------------------------------------------------------
 
     suspend fun search(query: String): YtSearch = coroutineScope {
-        val tracks = async { searchTracks(query) }
+        val tracks = async { withoutAi(searchTracks(query)) }
         val albums = async { optional { collections(searchItems(query, ALBUMS)) } }
         val artists = async { optional { searchItems(query, ARTISTS).filterIsInstance<YtItem.Artist>().map { it.card } } }
         val playlists = async { optional { collections(searchItems(query, PLAYLISTS)) } }
@@ -166,7 +176,21 @@ class YtMusic(private val tube: InnerTube, private val login: YtLogin) {
             put("isAudioOnly", true)
             put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL")
         }
-        return songs(YtParser.items(page.find("playlistPanelRenderer").list("contents"))).filter { it.id != videoId }
+        return withoutAi(songs(YtParser.items(page.find("playlistPanelRenderer").list("contents"))).filter { it.id != videoId })
+    }
+
+    /** Songtext ohne Zeitstempel (`null`, wenn YouTube Music keinen hat) */
+    suspend fun lyrics(videoId: String): YtLyrics? {
+        val next = tube.request("next") {
+            put("videoId", videoId)
+            put("isAudioOnly", true)
+        }
+        val id = next.find("watchNextTabbedResultsRenderer").list("tabs")
+            .firstNotNullOfOrNull { t -> t.str("tabRenderer", "endpoint", "browseEndpoint", "browseId")?.takeIf { it.startsWith("MPLY") } } ?: return null
+        val shelf = browse(id).find("musicDescriptionShelfRenderer")
+        val text = YtParser.text(shelf.at("description")) ?: return null
+        val source = YtParser.text(shelf.at("footer"))?.substringAfter(':')?.trim()
+        return YtLyrics(text, source?.takeIf { it.isNotEmpty() } ?: "YouTube Music")
     }
 
     /** Charts und Neuerscheinungen für die Startseite (ohne Anmeldung) */
@@ -182,10 +206,10 @@ class YtMusic(private val tube: InnerTube, private val login: YtLogin) {
         // YouTube liefert die Chart-Songs inzwischen meist nur als Playlist-Verweis
         val topId = lists.firstOrNull { "100" in it.title }?.id
         val trendId = lists.firstOrNull { it.id.startsWith("OLAK") || it.title.contains("trend", true) }?.id
-        suspend fun tracks(id: String?) = id?.let { optional { playlist(it, 20).tracks.take(20) } }.orEmpty()
+        suspend fun tracks(id: String?) = id?.let { optional { withoutAi(playlist(it, 20).tracks.take(20)) } }.orEmpty()
         val trending = async { tracks(trendId) }
         YtHome(
-            top = tracks(topId).ifEmpty { songs(items).take(20) },
+            top = tracks(topId).ifEmpty { withoutAi(songs(items).take(20)) },
             trending = trending.await(),
             artists = items.filterIsInstance<YtItem.Artist>().map { it.card }.distinctBy { it.id }.take(12),
             newAlbums = albums.await(),
@@ -194,6 +218,72 @@ class YtMusic(private val tube: InnerTube, private val login: YtLogin) {
 
     private suspend fun newAlbums(): List<YtCollection> =
         collections(YtParser.sections(browse("FEmusic_new_releases_albums")).flatMap { YtParser.items(YtParser.sectionItems(it)) }).take(20)
+
+    /** Alben und Singles von der Künstlerseite; Untertitel ist nur der Künstler */
+    suspend fun artistReleases(id: String): List<YtCollection> {
+        val artist = artist(id)
+        return (artist.albums + artist.singles).map { a -> a.copy(subtitle = a.subtitle?.substringBefore(" · ")?.takeIf { it != a.year?.toString() } ?: artist.name) }
+    }
+
+    /** Erscheinungstag (Unix-ms): Beim Album steht nur das Jahr, das Video des ersten Songs kennt den Tag */
+    suspend fun releaseDate(albumId: String): Long? {
+        val first = album(albumId).tracks.firstOrNull() ?: return null
+        val text = player(first.id).find("microformatDataRenderer").let { it.str("publishDate") ?: it.str("uploadDate") }
+        return text?.take(10)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let { it.toEpochDay() * 86_400_000 }
+    }
+
+    private suspend fun player(videoId: String) = tube.request("player") { put("videoId", videoId) }
+
+    /** Stimmungen und Genres */
+    suspend fun moods(): List<YtMood> = moods.ifEmpty {
+        YtParser.sections(browse("FEmusic_moods_and_genres")).flatMapIndexed { i, section ->
+            section.list("gridRenderer", "items").map { it.at("musicNavigationButtonRenderer") }.mapNotNull { b ->
+                val name = YtParser.text(b.at("buttonText")) ?: return@mapNotNull null
+                // Zuerst kommen die Stimmungen, danach die Genres
+                b.str("clickCommand", "browseEndpoint", "params")?.let { YtMood(name, it, mood = i == 0) }
+            }
+        }.also { moods = it }
+    }
+
+    private var moods = emptyList<YtMood>()
+
+    /** Songs aus ein paar zufälligen Playlists einer Stimmung, gemischt */
+    suspend fun moodTracks(params: String, playlists: Int = 3): List<Track> {
+        val page = tube.request("browse") {
+            put("browseId", "FEmusic_moods_and_genres_category")
+            put("params", params)
+        }
+        val lists = YtParser.sections(page).flatMap { s -> collections(YtParser.items(YtParser.sectionItems(s))).filter { it.kind == "playlist" }.take(6) }
+        var problem: Exception? = null
+        val found = lists.distinctBy { it.id }.shuffled().take(playlists).flatMap { p ->
+            try {
+                playlist(p.id, 100).tracks
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                problem = e
+                emptyList()
+            }
+        }
+        if (found.isEmpty()) throw problem ?: notFound("Musik zu dieser Stimmung")
+        return withoutAi(found.distinctBy { it.id }.shuffled().take(60))
+    }
+
+    /**
+     * Mutmaßliche KI-Songs weglassen: am Namen erkannt oder unter 10.000 Aufrufen (wie `hide_ai` am PC).
+     * Ist die Zahl nicht zu bekommen, bleibt der Song.
+     */
+    private suspend fun withoutAi(tracks: List<Track>): List<Track> {
+        if (!hideAi()) return tracks
+        val turns = Semaphore(8)
+        return coroutineScope {
+            tracks.filterNot(::looksLikeAi).map { t -> async { t to turns.withPermit { optional { views(t.id) } } } }.awaitAll()
+        }.filter { (_, views) -> views == null || views >= AI_MIN_VIEWS }.map { it.first }
+    }
+
+    private val views = ConcurrentHashMap<String, Long>()
+
+    private suspend fun views(id: String): Long? = views[id] ?: player(id).str("videoDetails", "viewCount")?.toLongOrNull()?.also { views[id] = it }
 
     // --- Konto -------------------------------------------------------------
 
@@ -327,6 +417,7 @@ class YtMusic(private val tube: InnerTube, private val login: YtLogin) {
     }
 
     private companion object {
+        const val AI_MIN_VIEWS = 10_000
         const val MAX_TRACKS = 2000
         const val MAX_PAGES = 120
         const val TRACKS = "EgWKAQIIAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D"

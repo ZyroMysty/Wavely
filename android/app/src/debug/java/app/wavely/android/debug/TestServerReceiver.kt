@@ -7,10 +7,13 @@ import android.os.SystemClock
 import android.util.Log
 import app.wavely.android.account.Firestore
 import app.wavely.android.account.Session
+import app.wavely.android.connectFeatures
 import app.wavely.android.core.model.Track
 import app.wavely.android.feature.friends.Friends
 import app.wavely.android.feature.friends.FriendsFeature
 import app.wavely.android.feature.friends.NowPlaying
+import app.wavely.android.feature.sharedplaylists.FriendsLink
+import app.wavely.android.feature.sharedplaylists.SharedPlaylistsFeature
 import app.wavely.android.feature.together.Rtdb
 import app.wavely.android.feature.together.TogetherFeature
 import app.wavely.android.graph
@@ -36,10 +39,12 @@ class TestServerReceiver : BroadcastReceiver() {
             { graph.player.state.value.let { NowPlaying(it.track, it.playing, graph.player.position.value) } },
         )
         FriendsFeature.service = friends
+        SharedPlaylistsFeature.friends = FriendsLink(friends, graph.scope)
         friends.start()
         val together = TogetherFeature.create(graph, login, Rtdb(graph.http, token, "http://10.0.2.2:9189", "wavely-cf217"))
         TogetherFeature.service = together
         friends.hostedRoom = { together.hostedCode }
+        connectFeatures(graph)
         intent.getStringExtra("play")?.let { ids -> graph.player.playList(ids.split(',').map { Track(Track.YOUTUBE, it, "Song $it", "Test") }) }
         // Gleichlauf messen: genaue Stelle zur Uhrzeit des Rechners
         graph.scope.launch {

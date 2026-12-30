@@ -44,6 +44,7 @@ import app.wavely.android.feature.playlists.Menu
 import app.wavely.android.feature.playlists.MenuEntry
 import app.wavely.android.feature.playlists.songs
 import app.wavely.android.navigation.Nav
+import app.wavely.android.player.PlayContext
 import app.wavely.android.youtube.YtCollection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -157,13 +158,14 @@ fun OfflineCollectionScreen(graph: AppGraph, nav: Nav, id: String) {
         if (c == null) return@Column Notice(Icons.Download, "Nicht mehr gespeichert", null)
         val saved = index.tracksOf(c)
         val tracks = saved.filter { it.done }.map { it.track }
+        val from = PlayContext("${c.kind}/${c.id}", c.title, if (c.kind == "album") "Album" else "Playlist", c.artworkUrl)
         LazyColumn(contentPadding = listPadding) {
             item {
                 val missing = saved.size - tracks.size
                 val info = YtCollection(c.id, c.kind, c.title, if (missing > 0) "$missing noch zu laden" else c.subtitle, c.artworkUrl)
-                CollectionHeader(info, tracks, { graph.player.playList(tracks) }, { graph.player.playShuffled(tracks) })
+                CollectionHeader(info, tracks, { graph.player.playList(tracks, from = from) }, { graph.player.playShuffled(tracks, from) })
             }
-            itemsIndexed(tracks) { i, t -> TrackRow(t, { graph.player.playList(tracks, i) }, { nav.showMenu(t) }, playing = player.track?.sameAs(t) == true) }
+            itemsIndexed(tracks) { i, t -> TrackRow(t, { graph.player.playList(tracks, i, from) }, { nav.showMenu(t) }, playing = player.track?.sameAs(t) == true) }
         }
     }
 }

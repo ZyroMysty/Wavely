@@ -50,7 +50,6 @@ object FriendsFeature : Feature {
     )
 
     override fun start(graph: AppGraph) {
-        val screen = AppVisibility(graph.app)
         service = Friends(
             login = graph.account.session,
             db = Firestore(graph.http, CloudToken(graph.account)::get),
@@ -59,10 +58,10 @@ object FriendsFeature : Feature {
             messages = graph.messages,
             scope = graph.scope,
             nowPlaying = { graph.player.state.value.let { NowPlaying(it.track, it.playing, graph.player.position.value) } },
-            awake = { screen.visible || graph.player.state.value.playing },
+            awake = { graph.device.foreground.value || graph.player.state.value.playing },
         )
-        screen.onShow = { service.wake() }
         service.start()
+        graph.scope.launch { graph.device.foreground.collect { if (it) service.wake() } }
         graph.scope.launch {
             graph.player.state.map { it.track?.key to it.playing }.distinctUntilChanged().collect { service.activityChanged() }
         }

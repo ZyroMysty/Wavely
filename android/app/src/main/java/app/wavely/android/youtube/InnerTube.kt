@@ -23,22 +23,47 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
-/** Anfragen an die Schnittstelle der YouTube-Music-Webseite (Client „WEB_REMIX“, wie RustyPipe am PC) */
+/** Als was sich Wavely bei YouTube meldet */
+enum class YtClient(val id: String, val number: String, val origin: String, val agent: String) {
+    /** Webseite von YouTube Music, wie RustyPipe am PC */
+    MUSIC("WEB_REMIX", "67", "https://music.youtube.com", WEB_USER_AGENT),
+
+    /** YouTube am Fernseher (wie yt-dlp mit Anmeldung) */
+    TV("TVHTML5", "7", "https://www.youtube.com", "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version");
+
+    /** YouTube Music benennt seine Web-Versionen nach dem Datum */
+    val version get() = if (this == TV) "5.20251105" else "1." + LocalDate.now(ZoneOffset.UTC).minusDays(1).format(DateTimeFormatter.BASIC_ISO_DATE) + ".01.00"
+}
+
+/** Anmelde-Header wie im Browser */
+internal fun Request.Builder.signedIn(login: YtCookies, origin: String) = apply {
+    header("Cookie", login.cookie)
+    login.authorization(origin)?.let { header("Authorization", it) }
+    header("Origin", origin)
+    header("X-Origin", origin)
+    header("Referer", "$origin/")
+    header("X-Goog-AuthUser", login.sessionIndex)
+    login.pageId?.let { header("X-Goog-PageId", it) }
+}
+
+/** Anfragen an die Schnittstelle der YouTube-Webseiten */
 class InnerTube(private val http: OkHttpClient, private val cookies: () -> YtCookies?) {
     @Volatile
     private var visitorData: String? = null
 
     /** [auth]: mit Anmeldung; wirft [LoginExpiredException], wenn YouTube sie nicht (mehr) anerkennt */
-    suspend fun request(endpoint: String, auth: Boolean = false, body: JsonObjectBuilder.() -> Unit): JsonObject = withContext(Dispatchers.IO) {
+    suspend fun request(endpoint: String, auth: Boolean = false, client: YtClient = YtClient.MUSIC, body: JsonObjectBuilder.() -> Unit): JsonObject = withContext(Dispatchers.IO) {
         val login = if (auth) cookies() ?: throw LoginExpiredException() else null
-        val version = clientVersion()
+        val version = client.version
         val payload = buildJsonObject {
             putJsonObject("context") {
                 putJsonObject("client") {
-                    put("clientName", "WEB_REMIX")
+                    put("clientName", client.id)
                     put("clientVersion", version)
-                    put("platform", "DESKTOP")
-                    put("originalUrl", "$ORIGIN/")
+                    if (client == YtClient.MUSIC) {
+                        put("platform", "DESKTOP")
+                        put("originalUrl", "${client.origin}/")
+                    }
                     put("hl", "de")
                     put("gl", "DE")
                     val zone = TimeZone.getDefault()
@@ -51,22 +76,17 @@ class InnerTube(private val http: OkHttpClient, private val cookies: () -> YtCoo
             body()
         }
         val request = Request.Builder()
-            .url("$ORIGIN/youtubei/v1/$endpoint".toHttpUrl().newBuilder().addQueryParameter("prettyPrint", "false").build())
-            .header("User-Agent", WEB_USER_AGENT)
-            .header("Origin", ORIGIN)
-            .header("Referer", "$ORIGIN/")
-            .header("X-YouTube-Client-Name", "67")
+            .url("${client.origin}/youtubei/v1/$endpoint".toHttpUrl().newBuilder().addQueryParameter("prettyPrint", "false").build())
+            .header("User-Agent", client.agent)
+            .header("Origin", client.origin)
+            .header("Referer", "${client.origin}/")
+            .header("X-YouTube-Client-Name", client.number)
             .header("X-YouTube-Client-Version", version)
             // Ohne Anmeldung: Zustimmungsseite überspringen
-            .header("Cookie", login?.cookie ?: "SOCS=CAISAiAD")
+            .header("Cookie", "SOCS=CAISAiAD")
             .apply {
                 visitorData?.let { header("X-Goog-Visitor-Id", it) }
-                if (login != null) {
-                    login.authorization(ORIGIN)?.let { header("Authorization", it) }
-                    header("X-Origin", ORIGIN)
-                    header("X-Goog-AuthUser", login.sessionIndex)
-                    login.pageId?.let { header("X-Goog-PageId", it) }
-                }
+                if (login != null) signedIn(login, client.origin)
             }
             .post(AppJson.encodeToString(JsonObject.serializer(), payload).toRequestBody("application/json".toMediaType()))
             .build()
@@ -82,11 +102,6 @@ class InnerTube(private val http: OkHttpClient, private val cookies: () -> YtCoo
     }
 
     companion object {
-        const val ORIGIN = "https://music.youtube.com"
-
-        /** YouTube Music benennt seine Web-Versionen nach dem Datum */
-        private fun clientVersion() = "1." + LocalDate.now(ZoneOffset.UTC).minusDays(1).format(DateTimeFormatter.BASIC_ISO_DATE) + ".01.00"
-
         fun httpError(code: Int): WavelyException = WavelyException(
             when (code) {
                 401 -> Cause.LOGIN_EXPIRED

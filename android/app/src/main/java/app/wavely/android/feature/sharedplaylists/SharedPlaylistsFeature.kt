@@ -4,6 +4,8 @@ import android.util.Log
 import app.wavely.android.AppGraph
 import app.wavely.android.account.AccountException
 import app.wavely.android.core.Feature
+import app.wavely.android.feature.friends.FriendException
+import app.wavely.android.feature.friends.FriendsFeature
 import app.wavely.android.feature.playlists.Member
 import app.wavely.android.feature.playlists.playlist
 import app.wavely.android.feature.playlists.playlists
@@ -24,11 +26,11 @@ object SharedPlaylistsFeature : Feature {
     lateinit var lists: SharedLists
         private set
 
-    /** Freundesliste und Einladungen; die Freunde-Funktion setzt hier ihre eigene Fassung ein */
+    /** Freundesliste und Einladungen */
     lateinit var friends: FriendLink
 
     override fun start(graph: AppGraph) {
-        if (!::friends.isInitialized) friends = CloudFriends(graph.account.firestore)
+        friends = FriendsLink(FriendsFeature.service, graph.scope)
         val me = { graph.account.session.value?.let { Member(it.uid, it.name) } }
         lists = SharedLists(graph.playlists, graph.account.firestore, { friends }, me, { graph.messages.show(it) })
         whileOnline(graph, 60_000, "Gemeinsame Playlists abgleichen", graph.playlists.edits.filter { graph.playlists.value.ops.isNotEmpty() }) { uid ->
@@ -63,7 +65,7 @@ object SharedPlaylistsFeature : Feature {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (e is SharedException || e is AccountException) graph.messages.show(e.message!!) else graph.messages.problem("Das hat nicht geklappt", e)
+                if (e is SharedException || e is FriendException || e is AccountException) graph.messages.show(e.message!!) else graph.messages.problem("Das hat nicht geklappt", e)
             }
         }
     }

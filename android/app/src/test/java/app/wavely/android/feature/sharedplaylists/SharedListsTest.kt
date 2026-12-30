@@ -7,6 +7,7 @@ import app.wavely.android.core.fetch
 import app.wavely.android.core.model.Track
 import app.wavely.android.core.store.JsonFiles
 import app.wavely.android.core.str
+import app.wavely.android.feature.friends.forFriend
 import app.wavely.android.feature.playlists.Member
 import app.wavely.android.feature.playlists.PlaylistStore
 import app.wavely.android.feature.playlists.PlaylistSync
@@ -20,11 +21,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import kotlinx.serialization.json.addJsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -284,7 +285,7 @@ class SharedListsTest : SharedScenarios() {
         alice.lists.sync(force = id)
         assertEquals(song, alice.store.value[id]!!.items.last().track)
         // Gleiche Prüfsumme wie am PC (`fnv_hash`)
-        assertEquals("local-1gy80ak", SharedCloud.forFriend(song).id)
+        assertEquals("local-1gy80ak", forFriend(song).id)
     }
 
     @Test

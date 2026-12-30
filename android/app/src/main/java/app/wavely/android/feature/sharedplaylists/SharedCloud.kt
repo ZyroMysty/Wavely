@@ -9,6 +9,7 @@ import app.wavely.android.core.list
 import app.wavely.android.core.model.Track
 import app.wavely.android.core.store.AppJson
 import app.wavely.android.core.str
+import app.wavely.android.feature.friends.forFriend
 import app.wavely.android.feature.playlists.Item
 import app.wavely.android.feature.playlists.Member
 import app.wavely.android.feature.playlists.Shared
@@ -83,13 +84,6 @@ object SharedCloud {
 
     /** Die Regeln erlauben höchstens 60 Zeichen */
     private fun name(text: String) = JsonPrimitive(text.take(60))
-
-    /** Bei lokalen Dateien ist die ID der Pfad: beides bleibt privat */
-    fun forFriend(track: Track): Track =
-        track.copy(path = null, id = if (track.source == Track.LOCAL && !track.id.startsWith("local-")) "local-${hash(track.id)}" else track.id)
-
-    /** Wie `fnv_hash` in `native/src/account.rs` */
-    private fun hash(text: String) = text.fold(0x811c9dc5.toInt()) { h, c -> (h xor c.code) * 0x01000193 }.toUInt().toString(36)
 
     private fun itemValue(item: Item) = buildJsonObject {
         put("track", AppJson.encodeToJsonElement(forFriend(item.track)))

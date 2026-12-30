@@ -1,5 +1,6 @@
 package app.wavely.android.account
 
+import android.util.Log
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,11 +44,31 @@ import app.wavely.android.core.ui.TopBar
 import app.wavely.android.core.ui.colors
 import app.wavely.android.navigation.Nav
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Wavely-Konto: anmelden, registrieren, Passwort zurücksetzen */
 object AccountFeature : Feature {
     override val screens = listOf(Screen("account") { graph, nav, _ -> AccountScreen(graph, nav) })
+    /** Profil-Dokument beim Start und nach dem Anmelden auffrischen */
+    override fun start(graph: AppGraph) {
+        if (!graph.cloudWrites) return
+        graph.scope.launch {
+            graph.account.session.map { it?.uid }.distinctUntilChanged().filterNotNull().collectLatest {
+                try {
+                    graph.account.touchProfile()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("Wavely", "Profil auffrischen", e)
+                }
+            }
+        }
+    }
+
     override val profileEntries = listOf(
         ProfileEntry("Wavely-Konto", Icons.Person, "account") { graph ->
             graph.account.session.collectAsStateWithLifecycle().value?.name ?: "Nicht angemeldet"
@@ -69,13 +90,19 @@ private fun AccountScreen(graph: AppGraph, nav: Nav) {
         AccountForm(graph, nav)
         return
     }
+    var renaming by rememberSaveable { mutableStateOf(false) }
+    var deleting by rememberSaveable { mutableStateOf(false) }
+    if (renaming) RenameDialog(graph, now.name) { renaming = false }
+    if (deleting) DeleteDialog(graph) { deleting = false }
     Column(Modifier.fillMaxSize()) {
         TopBar("Wavely-Konto", nav::back)
         ListRow(Icons.Person, now.name, now.email)
+        ListRow(Icons.Edit, "Name ändern", onClick = { renaming = true })
         ListRow(Icons.Logout, "Abmelden", "Was auf diesem Gerät gespeichert ist, bleibt", onClick = {
             graph.account.logout()
             graph.messages.show("Vom Wavely-Konto abgemeldet")
         })
+        ListRow(Icons.Trash, "Konto löschen", "Mit allen Daten in der Cloud, auch für Wavely am PC", tint = colors.accent, onClick = { deleting = true })
     }
 }
 

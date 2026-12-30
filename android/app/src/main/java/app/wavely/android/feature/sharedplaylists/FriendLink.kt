@@ -1,15 +1,17 @@
 package app.wavely.android.feature.sharedplaylists
 
-import app.wavely.android.account.Filter
-import app.wavely.android.account.Firestore
-import app.wavely.android.account.Write
-import app.wavely.android.core.list
-import app.wavely.android.core.str
+import app.wavely.android.feature.friends.FriendException
+import app.wavely.android.feature.friends.Friends
+import app.wavely.android.feature.friends.Message
 import app.wavely.android.feature.playlists.Member
-import java.util.UUID
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -19,7 +21,7 @@ data class Invitation(val id: String, val fromName: String, val playlist: String
 
 /**
  * Alles, was gemeinsame Playlists von der Freunde-Funktion brauchen. Eingesetzt über
- * `SharedPlaylistsFeature.friends`; ohne gilt [CloudFriends].
+ * `SharedPlaylistsFeature.friends`.
  */
 interface FriendLink {
     val friends: StateFlow<List<Member>>
@@ -29,7 +31,7 @@ interface FriendLink {
     suspend fun refresh(uid: String)
 
     /** Vor dem Einladen: wirft mit fertigem Satz, wenn der Spamschutz bremst */
-    fun check(friend: Member)
+    suspend fun check(friend: Member)
 
     /** Nachricht an [friend] schicken */
     suspend fun invite(me: Member, friend: Member, playlist: String, name: String)
@@ -38,39 +40,31 @@ interface FriendLink {
     suspend fun forget(invitation: Invitation)
 }
 
-/** Direkt aus Firestore, ohne Spamschutz – nur, bis die Freunde-Funktion angeschlossen ist */
-class CloudFriends(private val db: Firestore, private val now: () -> Long = System::currentTimeMillis) : FriendLink {
-    override val friends = MutableStateFlow(emptyList<Member>())
-    override val invitations = MutableStateFlow(emptyList<Invitation>())
+/** Über die Freunde-Funktion, mit deren Spamschutz. [service] gehört in den UI-Thread. */
+class FriendsLink(private val service: Friends, scope: CoroutineScope) : FriendLink {
+    override val friends = service.list.map { list -> list.map { Member(it.uid, it.name) } }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+    override val invitations = service.state.map { s -> s.inbox.mapNotNull(::invitation) }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-    override suspend fun refresh(uid: String) {
-        friends.value = db.query("friendships", listOf(Filter("members", "ARRAY_CONTAINS", JsonPrimitive(uid)))).mapNotNull { d ->
-            d.data.list("members").firstNotNullOfOrNull { m -> m.str()?.takeIf { it != uid } }?.let { Member(it, d.data.str("names", it) ?: "Jemand") }
-        }.sortedBy { it.name.lowercase() }
-        invitations.value = db.query("inbox", listOf(Filter("to", "EQUAL", JsonPrimitive(uid)))).filter { it.data.str("kind") == "shared" }.mapNotNull { d ->
-            d.data.str("shared", "id")?.let { Invitation(d.id, d.data.str("fromName") ?: "Jemand", it, d.data.str("shared", "name").orEmpty()) }
-        }
-    }
+    /** Holt die Freunde-Funktion von selbst */
+    override suspend fun refresh(uid: String) = Unit
 
-    override fun check(friend: Member) = Unit
+    override suspend fun check(friend: Member) = withContext(Dispatchers.Main) { service.checkAllowed(friend.uid, KIND) }
 
-    override suspend fun invite(me: Member, friend: Member, playlist: String, name: String) {
-        val message = buildJsonObject {
-            put("kind", "shared")
-            put("from", me.uid)
-            put("fromName", me.name.take(60))
-            put("to", friend.uid)
-            put("at", now())
+    override suspend fun invite(me: Member, friend: Member, playlist: String, name: String) = withContext(Dispatchers.Main) {
+        val session = service.session?.takeIf { it.uid == me.uid } ?: throw FriendException("Bitte zuerst im Wavely-Konto anmelden.")
+        service.send(session, friend.uid, KIND, buildJsonObject {
             putJsonObject("shared") {
                 put("id", playlist)
                 put("name", name)
             }
-        }
-        db.commit(Write.set("inbox/${UUID.randomUUID()}", message).onlyIfExists(false))
+        })
     }
 
-    override suspend fun forget(invitation: Invitation) {
-        invitations.value -= invitation
-        db.commit(Write.delete("inbox/${invitation.id}"))
+    override suspend fun forget(invitation: Invitation) = withContext(Dispatchers.Main) { service.forget(invitation.id) }
+
+    companion object {
+        private const val KIND = "shared"
+
+        fun invitation(m: Message): Invitation? = m.shared?.takeIf { m.kind == KIND }?.let { (id, name) -> Invitation(m.id, m.fromName, id, name) }
     }
 }

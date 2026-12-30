@@ -4,6 +4,7 @@ import app.wavely.android.core.at
 import app.wavely.android.core.list
 import app.wavely.android.core.model.Track
 import app.wavely.android.core.store.AppJson
+import app.wavely.android.core.store.fnvHash
 import app.wavely.android.core.str
 import java.security.SecureRandom
 import java.time.DayOfWeek
@@ -151,13 +152,6 @@ fun trackJson(track: Track): JsonElement = AppJson.encodeToJsonElement(Track.ser
 /** Song von jemand anderem. Ein mitgeschickter Dateipfad gilt hier nie. */
 fun parseTrack(v: JsonElement?): Track? =
     (v as? JsonObject)?.let { runCatching { AppJson.decodeFromJsonElement(Track.serializer(), it) }.getOrNull() }?.takeIf { it.id.isNotEmpty() }?.copy(path = null)
-
-/** Kurze Prüfsumme wie `fnv_hash` in native/src/account.rs */
-fun fnvHash(text: String): String {
-    var h = 0x811c9dc5L
-    for (c in text) h = ((h xor c.code.toLong()) * 0x01000193L) and 0xffffffffL
-    return h.toString(36)
-}
 
 /** „vor 5 Min.“ */
 fun ago(ms: Long, now: Long): String {

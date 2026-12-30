@@ -65,6 +65,7 @@ import app.wavely.android.features
 import app.wavely.android.navigation.Nav
 import app.wavely.android.player.PlayerState
 import app.wavely.android.player.Repeat
+import app.wavely.android.player.SleepTimer
 import kotlinx.coroutines.launch
 
 /** Große Player-Ansicht. [wide]: Querformat, Cover und Bedienung nebeneinander. */
@@ -102,7 +103,7 @@ fun PlayerScreen(graph: AppGraph, nav: Nav, wide: Boolean, onClose: () -> Unit) 
                     if (panel == null) Artwork(track, Modifier.fillMaxHeight().aspectRatio(1f).then(pull)) else panel.content(graph)
                 }
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceEvenly) {
-                    Header(track, nav, onClose, pull)
+                    Header(track, graph.player.sleep, nav, onClose, pull)
                     Titles(graph, nav, track, state)
                     Progress(graph, state)
                     Controls(graph, state)
@@ -111,7 +112,7 @@ fun PlayerScreen(graph: AppGraph, nav: Nav, wide: Boolean, onClose: () -> Unit) 
             }
         } else {
             Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-                Header(track, nav, onClose, pull)
+                Header(track, graph.player.sleep, nav, onClose, pull)
                 val panel = panels.getOrNull(open)
                 if (panel == null) {
                     Box(Modifier.weight(1f).fillMaxWidth().then(pull).padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
@@ -133,10 +134,17 @@ fun PlayerScreen(graph: AppGraph, nav: Nav, wide: Boolean, onClose: () -> Unit) 
 private fun Artwork(track: Track, modifier: Modifier) = Cover(track.artworkUrl, modifier, px = 1080, shape = RoundedCornerShape(16.dp))
 
 @Composable
-private fun Header(track: Track, nav: Nav, onClose: () -> Unit, pull: Modifier) {
+private fun Header(track: Track, timer: SleepTimer, nav: Nav, onClose: () -> Unit, pull: Modifier) {
     Row(Modifier.fillMaxWidth().then(pull).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClose) { Icon(Icons.Down, "Player schließen", tint = colors.text) }
         Text(track.album ?: "Läuft gerade", Modifier.weight(1f), color = colors.textDim, fontSize = 13.sp, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val sleep by timer.state.collectAsStateWithLifecycle()
+        var choosing by remember { mutableStateOf(false) }
+        IconButton({ choosing = true }) {
+            val on = sleep != SleepTimer.State.Off
+            Icon(Icons.Sleep, "Schlaf-Timer", Modifier.semantics { stateDescription = if (on) "an" else "aus" }, tint = if (on) colors.accent else colors.text)
+        }
+        if (choosing) SleepSheet(timer, sleep) { choosing = false }
         IconButton({ nav.showMenu(track) }) { Icon(Icons.More, "Menü", tint = colors.text) }
     }
 }

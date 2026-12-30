@@ -1,5 +1,6 @@
 package app.wavely.android.feature.together
 
+import app.wavely.android.account.noTestWrites
 import app.wavely.android.core.Cause
 import app.wavely.android.core.WavelyException
 import app.wavely.android.core.at
@@ -40,7 +41,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 class Rtdb(
     private val http: OkHttpClient,
     private val token: suspend () -> String,
-    private val base: String = "https://wavely-cf217-default-rtdb.europe-west1.firebasedatabase.app",
+    private val base: String = LIVE,
     /** Nur für den Emulator: Name der Datenbank */
     private val namespace: String? = null,
 ) {
@@ -69,7 +70,9 @@ class Rtdb(
     }
 
     private suspend fun send(path: String, method: Request.Builder.() -> Request.Builder): JsonElement {
-        val r = http.fetch(request(path).method().build())
+        val request = request(path).method().build()
+        if (request.method != "GET") noTestWrites(base == LIVE)
+        val r = http.fetch(request)
         if (r.code !in 200..299) throw error(r.code, r.body)
         return runCatching { AppJson.parseToJsonElement(r.body) }.getOrDefault(JsonNull)
     }
@@ -157,6 +160,8 @@ class Rtdb(
     }
 
     companion object {
+        private const val LIVE = "https://wavely-cf217-default-rtdb.europe-west1.firebasedatabase.app"
+
         /** Platzhalter: Der Server setzt seine Uhrzeit ein */
         val SERVER_TIME = JsonObject(mapOf(".sv" to JsonPrimitive("timestamp")))
 

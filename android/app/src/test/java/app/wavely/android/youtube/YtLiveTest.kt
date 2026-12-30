@@ -65,6 +65,14 @@ class YtLiveTest {
     }
 
     @Test
+    fun lyrics() = runBlocking {
+        val id = music.searchTracks("Eminem Not Afraid").first().id
+        val text = music.lyrics(id)
+        println("${text?.source}: ${text?.text?.length} Zeichen")
+        assertTrue(text != null && text.text.length > 500)
+    }
+
+    @Test
     fun stream() = runBlocking {
         val id = music.searchTracks("Eminem Not Afraid").first().id
         val streams = YtStreams(http) { "high" }
@@ -86,5 +94,70 @@ class YtLiveTest {
         val error = runCatching { YtStreams(http) { "high" }.get("AAAAAAAAAAA") }.exceptionOrNull()!!
         println(error)
         assertEquals(Cause.UNAVAILABLE, Problem.classify(error))
+    }
+
+    @Test
+    fun moods() = runBlocking {
+        val moods = music.moods()
+        println(moods.map { "${it.name}${if (it.mood) "" else " (Genre)"}" })
+        app.wavely.android.feature.home.Mood.entries.forEach { m -> assertTrue(m.label, m.find(moods) != null) }
+        val tracks = music.moodTracks(app.wavely.android.feature.home.Mood.CHILL.find(moods)!!.params)
+        println("${tracks.size}: ${tracks.take(5).map { it.title }}")
+        assertTrue(tracks.size >= 30)
+    }
+
+    @Test
+    fun artistReleases() = runBlocking {
+        val card = music.search("Eminem").artists.first()
+        val list = music.artistReleases(card.id)
+        println(list.take(5))
+        assertTrue(list.any { it.year != null } && list.all { it.subtitle!!.contains("Eminem") })
+        val date = music.releaseDate(list.first().id)
+        println(java.time.Instant.ofEpochMilli(date!!))
+    }
+
+    @Test
+    fun hidesUnpopularAndAi() = runBlocking {
+        val strict = YtMusic(InnerTube(http) { login.cookies }, login) { true }
+        val all = music.search("ai song suno").tracks
+        val some = strict.search("ai song suno").tracks
+        println("${all.size} -> ${some.size}: ${some.map { it.title }}")
+        assertTrue(some.size < all.size && some.none(::looksLikeAi))
+        assertTrue(strict.search("Eminem Not Afraid").tracks.any { it.title == "Not Afraid" })
+    }
+
+    /** Liest Wavely das aktuelle Player-Skript noch? (Ausgeführt wird es nur am Handy.) */
+    @Test
+    fun playerScript() = runBlocking {
+        val script = PlayerScript.load(http)
+        println("Zeitstempel ${script.timestamp}, ${script.code.length} Zeichen")
+        assertTrue(script.timestamp > 20_000 && "wavelySolve" in script.code)
+    }
+
+    private class FakeAccount : AccountStreams {
+        val asked = mutableListOf<String>()
+        override val loggedIn = true
+        override suspend fun premium(id: String): YtStream? {
+            asked += id
+            throw java.io.IOException("abgelehnt")
+        }
+        override suspend fun ageRestricted(id: String, quality: String) = YtStream("https://alter", null, 1, System.nanoTime(), quality, true)
+    }
+
+    @Test
+    fun premiumFallsBackAndAgeUsesTheAccount() = runBlocking {
+        val account = FakeAccount()
+        val streams = YtStreams(http, account) { "premium" }
+        assertTrue(streams.get("-grPV-Fae6I").bitrate in 100..200)
+        streams.get("Ngng8UyyaGQ")
+        assertEquals(listOf("-grPV-Fae6I"), account.asked)
+        assertEquals("https://alter", streams.get(AGE).url)
+        val problem = runCatching { YtStreams(http) { "high" }.get(AGE) }.exceptionOrNull()
+        assertEquals(Cause.AGE_RESTRICTED, Problem.classify(problem!!))
+    }
+
+    private companion object {
+        /** Song ab 18, derselbe wie in den Tests der PC-App */
+        const val AGE = "0NSFaermimM"
     }
 }

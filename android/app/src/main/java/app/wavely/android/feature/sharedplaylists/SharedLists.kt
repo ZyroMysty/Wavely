@@ -5,6 +5,7 @@ import app.wavely.android.account.Firestore
 import app.wavely.android.core.Cause
 import app.wavely.android.core.WavelyException
 import app.wavely.android.core.model.Track
+import app.wavely.android.feature.friends.forFriend
 import app.wavely.android.feature.playlists.Item
 import app.wavely.android.feature.playlists.Member
 import app.wavely.android.feature.playlists.Playlist
@@ -96,7 +97,7 @@ class SharedLists(
     private fun withLocalFiles(items: List<Item>, here: Playlist?): List<Item> {
         val local = here?.items.orEmpty().filter { it.track.source == Track.LOCAL }.associateBy { it.id }
         if (local.isEmpty()) return items
-        return items.map { i -> local[i.id]?.track?.takeIf { SharedCloud.forFriend(it).id == i.track.id }?.let { i.copy(track = it) } ?: i }
+        return items.map { i -> local[i.id]?.track?.takeIf { forFriend(it).id == i.track.id }?.let { i.copy(track = it) } ?: i }
     }
 
     /** Vorgemerkte Änderungen hochladen. Abgelehntes wird verworfen und die Playlist neu geladen. */

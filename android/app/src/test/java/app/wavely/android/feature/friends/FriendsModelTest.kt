@@ -2,6 +2,7 @@ package app.wavely.android.feature.friends
 
 import app.wavely.android.core.model.Track
 import app.wavely.android.core.store.AppJson
+import app.wavely.android.core.store.fnvHash
 import java.time.LocalDate
 import kotlinx.serialization.json.JsonNull
 import org.junit.Assert.assertEquals

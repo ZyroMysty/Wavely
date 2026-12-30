@@ -27,7 +27,7 @@ Die Abläufe gemeinsamer Playlists laufen auch gegen den Firestore-Emulator mit 
 127.0.0.1 --port 8095`, von den Firebase-Werkzeugen heruntergeladen nach `~/.cache/firebase/emulators`) und
 `WAVELY_FIRESTORE_EMULATOR=127.0.0.1:8095` setzen; ohne wird `SharedRulesTest` übersprungen.
 
-Der Release-Bau ist nicht signiert: Einen Signaturschlüssel gibt es noch nicht, und er gehört nicht ins
+Der Release-Bau ist nicht signiert (mit `-PtestKey` mit dem Testschlüssel dieses Rechners, zum Ausprobieren auf dem Handy): Einen Signaturschlüssel gibt es noch nicht, und er gehört nicht ins
 Repo (`*.jks`, `*.keystore` und `keystore.properties` sind ausgeschlossen). Wer R8-Regeln oder
 Bibliotheken ändert, muss den Release-Bau auch einmal starten – was R8 wegwirft, fällt erst dann auf.
 
@@ -43,18 +43,20 @@ Alles unter `app/src/main/java/app/wavely/android/`:
 | --- | --- |
 | `AppGraph.kt` | gemeinsame Bausteine, einmal je Prozess (`context.graph`) |
 | `Features.kt` | Liste aller Funktionen |
-| `core/` | `Feature` (Anmeldepunkte), `Messages` (kurze Meldungen), `Problem` (Fehler → verständlicher Satz), Http, Json |
+| `core/` | `Feature` (Anmeldepunkte), `Messages` (kurze Meldungen), `Problem` (Fehler → verständlicher Satz), `ErrorLog` (Fehlerberichte), Http, Json |
 | `core/model/` | `Track` – dasselbe JSON wie `native/src/player.rs` |
 | `core/store/` | JSON-Dateien im App-Ordner, Einstellungen (Schlüssel wie `native/src/store.rs`), Verlauf |
 | `core/ui/` | Farben, Symbole, gemeinsame Bausteine, `rememberLoad`/`LoadContent` für ladende Seiten |
 | `navigation/` | Rahmen mit unterer Leiste, `Nav` (wohin es geht), Song-Menü |
-| `player/` | `PlayQueue` (reine Logik), `PlayerController` (einziger Zugang zu ExoPlayer), `PlaybackService`, Datenquelle |
+| `player/` | `PlayQueue` (reine Logik), `PlayerController` (einziger Zugang zu ExoPlayer), `PlaybackService`, Datenquelle, `Leveler` (Lautstärke angleichen), `SleepTimer` |
 | `player/ui/` | Mini-Player, große Ansicht, Warteschlange |
-| `youtube/` | InnerTube-Anfragen, Auswertung, Anmeldung, Stream-Adressen, Likes, eigene Playlists |
-| `account/` | Wavely-Konto und `Firestore` (lesen, abfragen, `commit`) |
 | `feature/playlists/` | Wavely-Playlists: `Playlists` (reine Logik), `PlaylistStore`, `PlaylistSync`, doppelte Songs, Sortierung |
 | `feature/sharedplaylists/` | gemeinsame Playlists: `SharedCloud` (Dokumente), `SharedLists` (Abgleich, Aktionen), `FriendLink` (Anschluss an die Freunde) |
 | `feature/offline/` | Offline-Songs: `Offline` (Verzeichnis, Dateien), `Downloader`, `OfflineWorker` (WorkManager), Cover ohne Internet |
+| `youtube/` | InnerTube-Anfragen, Auswertung, Anmeldung, Stream-Adressen (`YtStreams`; Premium und ab 18: `YtPlayer`), Likes, eigene Playlists |
+| `account/` | Wavely-Konto, `Firestore` (lesen, abfragen, `commit`), `Reports` (Feedback und Fehlerberichte) |
+| `feature/home/` | Startseite: Weiterhören, Tagesmixe, Stimmungen, Neuerscheinungen, automatische Playlists |
+| `feature/lyrics/` | Songtexte von LRCLIB und YouTube Music |
 | `feature/…` | je Funktion ein Paket |
 
 Internet, WLAN und „App ist zu sehen“ stehen in `graph.device`; `whileOnline` (in `PlaylistsFeature.kt`)
@@ -77,51 +79,36 @@ also gleichzeitig entstehen:
 | eigene Datei statt Stream | `localFile` |
 | beim Start loslegen | `start(graph)` |
 
-Noch leer:
-
-| Paket | Vorbild am PC | Anknüpfpunkte |
-| --- | --- | --- |
-| `feature/lyrics` | `services/lyrics.rs` | `playerPanel`, `graph.player.position` |
-| `feature/friends` | `friends.rs` | `account.firestore`, `PlayerEvent.Started` |
-| `feature/together` | `together.rs` | `player.interceptor`, `player.direct { }`, `player.followsOther` |
-| `feature/recap` | `recap.rs` | `PlayerEvent.Finished` → `plays.jsonl` |
-| `feature/points` | `points.rs` | `PlayerEvent.Progress`/`Finished`, `account.firestore` |
-| `feature/sharedplaylists` | `shared.rs` | `account.firestore` |
-
-Schon fertig und zum Mitbenutzen:
+Was Funktionen voneinander wissen müssen, verbindet `connectFeatures` in `Features.kt` (z. B. Freunde → Punkte,
+Rückblick → Playlists). Zum Mitbenutzen:
 
 | Baustein | Wofür |
 | --- | --- |
-| `graph.plays` | gehörte Songs (`stats/plays.jsonl`), auch für Tagesmixe; `heard` meldet jeden neuen |
-| `PointsFeature.points` | `songSent`/`playlistSent` nach erfolgreichem Senden, `togetherWithOthers` setzen, solange jemand mithört |
-| `RecapFeature.savePlaylist` | setzen, dann bietet die Story „Als Playlist speichern“ an |
+| `graph.plays` | gehörte Songs (`stats/plays.jsonl`); `heard` meldet jeden neuen |
+| `graph.playlists` | Wavely-Playlists |
+| `PointsFeature.points` | Punkte und Wochen-Challenges |
+| `FriendsFeature.service` | Freundesliste, Posteingang, `send`; Freund auswählen mit `FriendsFeature.pickFriend` |
+| `TogetherFeature.service` | `withOthers()` (gerade mit anderen im Raum), `room` |
 
-Gemeinsam hören braucht die Freundesliste. Rückblick, Punkte und Abgleich benutzen dieselbe Hörstatistik.
+Daten in der Cloud: Format in `../docs/geraete-abgleich.md`. „Zusammen hören“ (`Protocol.kt`) muss genau zum PC
+passen: Der Gastgeber meldet seinen Stand, Mitglieder (`GuestRoom`) folgen ihm und schalten nie selbst weiter.
 
 ### Gleiche Regeln wie am PC
 
 Punkte, Challenges, IDs in der Cloud und Rückblick-Zahlen müssen genau zum Windows-Code passen. Die
 Vergleichswerte in `app/src/test/resources/reference.json` erzeugt der echte Rust-Code. Nach Änderungen an
 `points.rs`, `challenges.rs`, `dedupe.rs` oder `story_stats.rs` in `app/src/test/reference` neu erzeugen:
-`cargo run --offline > ../resources/reference.json`. Der Abgleich wird gegen `FakeFirestore` getestet, nie
-gegen das echte Firebase.
-Fertig, mit Anschlüssen für die anderen:
-
-- `feature/friends` (`friends.rs`, `spam.rs`): `FriendsFeature.service` mit `list` (Freundesliste), `sent` (Song oder
-  Playlist kam bei einem Freund an), `savePlaylist`, `answerShared`, `send`; Freund auswählen mit `FriendsFeature.pickFriend`.
-- `feature/together` (`together.rs`, `rtdb.rs`): `TogetherFeature.service.withOthers()` (gerade mit anderen im Raum), `room`.
-  Datenformat und Rechnungen in `Protocol.kt` müssen zum PC passen. Der Gastgeber meldet seinen Stand, Mitglieder
-  (`GuestRoom`) folgen ihm und schalten nie selbst weiter.
-| `feature/sync` | `../docs/geraete-abgleich.md` | `settings.changes`/`applyRemote`, `graph.history`, `player.events` |
-
-Hängt eine Funktion von einer anderen ab: gemeinsam hören braucht die Freundesliste, der Rückblick und die
-Punkte zählen dieselben gehörten Songs (`plays.jsonl`), der Abgleich überträgt sie.
+`cargo run --offline > ../resources/reference.json`.
 
 ### Regeln
 
 - `PlayerController` nur im UI-Thread benutzen, ExoPlayer nie direkt.
 - Fehler über `Problem.diagnose` in einen Satz verwandeln; die technische Meldung gehört nur ins Protokoll.
 - Cookies, Tokens und Passwörter nie protokollieren. Der App-Ordner ist vom Backup ausgenommen.
+- Entwicklungsversionen und Tests schreiben nie in die echte Datenbank: `Firestore` und `Rtdb` verweigern das
+  selbst. Vor allem anderen, was etwas verschickt, `graph.checkCloudWrites()` aufrufen; Tests laufen gegen `MockWebServer`.
+- Fehlerberichte enthalten nichts Persönliches (`ErrorLog.clean`); in Meldungen keine Songtitel oder Namen schreiben.
+- Wer eine Liste abspielt, gibt einen `PlayContext` mit, sonst fehlt sie unter „Weiterhören“.
 - Dateien nur über `graph.files`, je Funktion eine eigene.
 - Texte auf Deutsch, einfach und ohne Fachbegriffe.
 
@@ -138,8 +125,6 @@ Punkte zählen dieselben gehörten Songs (`plays.jsonl`), der Abgleich überträ
 
 - Keine Nachrichten von Freunden, solange die App zu ist (dafür bräuchte es Push-Nachrichten).
 - „Zusammen hören“: Ist lange Pause und der Bildschirm aus, schläft das Handy ein und verbindet sich erst beim Öffnen neu.
-- Songs „ab 18“ und Premium-Qualität gehen noch nicht (dafür müsste die Stream-Anfrage angemeldet sein).
-- Noch ohne Wirkung und deshalb nicht in den Einstellungen: `normalize`, `hideAiSongs`, `syncYouTubeHistory`, `errorReports`.
-- Startseite: Tagesmixe, Stimmungen und Neues von deinen Künstlern fehlen (`native/src/home.rs`).
-- Gemeinsame Playlists: Bis die Freunde angeschlossen sind (`SharedPlaylistsFeature.friends`), haben Einladungen keinen Spamschutz.
-- Konto: Namen ändern, Konto löschen und das Profildokument (`touch_profile`) fehlen.
+- Premium-Qualität, Songs „ab 18“ und der YouTube-Verlauf sind ohne echtes Konto gebaut und noch nicht damit ausprobiert.
+- YouTube ändert sein Player-Skript öfter; dann kann `PlayerScript` die Adressen für Premium und „ab 18“ nicht mehr
+  entschlüsseln. Normale Songs laufen weiter über NewPipeExtractor.

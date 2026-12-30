@@ -18,12 +18,14 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import app.wavely.android.core.Cause
+import app.wavely.android.core.ErrorLog
 import app.wavely.android.core.Messages
 import app.wavely.android.core.Problem
 import app.wavely.android.core.model.Track
 import app.wavely.android.core.store.JsonFiles
 import app.wavely.android.core.store.SettingsStore
 import app.wavely.android.core.ui.coverUrl
+import java.util.Collections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,9 +56,24 @@ data class PlayerState(
     val error: String? = null,
     /** Beim Fehler: „Erneut versuchen“ zeigen */
     val errorRetry: Boolean = false,
+    /** Woher die Warteschlange stammt (`null` = einzelne Songs, Suche, Verlauf) */
+    val from: PlayContext? = null,
 ) {
     val track: Track? get() = queue.current
 }
+
+/**
+ * Playlist, Album, Künstler, Radio …, aus dem gerade gespielt wird – für „Weiterhören“ auf der
+ * Startseite. Absichtlich ohne `equals`: Jeder Start ist ein eigener.
+ */
+class PlayContext(
+    /** Bleibt für dieselbe Liste gleich, z. B. „album/<id>“ */
+    val key: String,
+    val title: String,
+    /** Art der Liste: „Album“, „Playlist“, „Radio“ … */
+    val subtitle: String,
+    val art: String? = null,
+)
 
 /** Ereignisse für Verlauf, Punkte, Rückblick, Abgleich … */
 sealed interface PlayerEvent {
@@ -120,6 +137,9 @@ class PlayerController(
     /** Sekunden */
     val position: StateFlow<Double> = _position.asStateFlow()
 
+    /** Stelle genau jetzt (Sekunden); [position] ist bis zu eine halbe Sekunde alt */
+    fun exactPosition(): Double = if (exo.isPlaying) exo.currentPosition / 1000.0 else _position.value
+
     private val _events = MutableSharedFlow<PlayerEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val events: SharedFlow<PlayerEvent> = _events.asSharedFlow()
 
@@ -141,7 +161,18 @@ class PlayerController(
     /** Zeigt nur den Stand eines anderen Geräts, hier läuft nichts (siehe [mirror]) */
     private var mirrored = false
 
-    val exo: ExoPlayer = ExoPlayer.Builder(context)
+    /** Gemessene Lautheit je Song (`loudness.json` wie am PC, höchstens [MAX_LOUDNESS]) */
+    private val loudness = Collections.synchronizedMap(LinkedHashMap(files.read<Map<String, Float>>(LOUDNESS).orEmpty()))
+    private val leveler = Leveler(loudness::get) { song, lufs ->
+        loudness[song] = lufs
+        val copy = synchronized(loudness) {
+            while (loudness.size > MAX_LOUDNESS) loudness.remove(loudness.keys.first())
+            LinkedHashMap(loudness)
+        }
+        scope.launch(Dispatchers.IO) { files.write<Map<String, Float>>(LOUDNESS, copy) }
+    }
+
+    val exo: ExoPlayer = ExoPlayer.Builder(context, LevelingRenderers(context, leveler))
         .setMediaSourceFactory(
             ProgressiveMediaSource.Factory(TrackDataSource.Factory(http, sources.audio) as DataSource.Factory).setLoadErrorHandlingPolicy(NoRetry),
         )
@@ -152,6 +183,8 @@ class PlayerController(
         .setWakeMode(C.WAKE_MODE_NETWORK)
         .setMaxSeekToPreviousPositionMs(3000)
         .build()
+
+    val sleep = SleepTimer(scope, ::pause, { exo.volume = it }, { exo.pauseAtEndOfMediaItems = it })
 
     private val queue get() = _state.value.queue
     private var listening: Listening? = null
@@ -176,6 +209,7 @@ class PlayerController(
         exo.addListener(Listener())
         restore()
         scope.launch { settings.state.map { it.playbackRate to it.preservePitch }.distinctUntilChanged().collect { applySpeed() } }
+        scope.launch { settings.state.collect { leveler.enabled = it.normalize } }
         scope.launch {
             while (true) {
                 delay(TICK_MS)
@@ -199,27 +233,31 @@ class PlayerController(
         }
     }
 
-    fun playList(tracks: List<Track>, index: Int = 0) {
+    /** [from]: Liste für „Weiterhören“; ohne sie zählen die Songs einzeln */
+    fun playList(tracks: List<Track>, index: Int = 0, from: PlayContext? = null) {
         if (tracks.isEmpty() || intercepted(PlayerCommand.PlayList(tracks, index))) return
         finishListening()
-        load(queue.start(tracks, index.coerceIn(tracks.indices)) { rest, first -> order(rest, first) }, 0.0)
+        load(queue.start(tracks, index.coerceIn(tracks.indices)) { rest, first -> order(rest, first) }, 0.0, from)
         play(direct = true)
     }
 
     /** Liste gemischt abspielen (schaltet den Zufall ein) */
-    fun playShuffled(tracks: List<Track>) {
+    fun playShuffled(tracks: List<Track>, from: PlayContext? = null) {
         if (tracks.isEmpty()) return
         val first = order(tracks, null).first()
         if (!queue.shuffle) setQueue(queue.copy(shuffle = true))
-        playList(tracks, tracks.indexOf(first).coerceAtLeast(0))
+        playList(tracks, tracks.indexOf(first).coerceAtLeast(0), from)
     }
 
     /** Fertigen Stand übernehmen, z. B. „Am PC gehört … Weiterhören“ */
-    fun playQueue(next: PlayQueue, position: Double, play: Boolean = true) {
+    fun playQueue(next: PlayQueue, position: Double, play: Boolean = true, from: PlayContext? = null) {
         finishListening()
-        load(next, position)
+        load(next, position, from)
         if (play) play(direct = true)
     }
+
+    /** Nach einem Neustart: Die wiederhergestellte Warteschlange gehört zu dieser Liste */
+    fun restoreContext(from: PlayContext) = _state.update { it.copy(from = from) }
 
     fun toggle() = if (_state.value.playing) pause() else play()
 
@@ -375,14 +413,14 @@ class PlayerController(
         exo.play()
     }
 
-    private fun load(next: PlayQueue, position: Double) {
+    private fun load(next: PlayQueue, position: Double, from: PlayContext?) {
         recovery?.cancel()
         mirrored = false
         retried = false
         startPending = true
         errors.reset()
-        _state.value = PlayerState(queue = next, duration = next.current?.duration ?: 0.0)
         _position.value = position
+        _state.value = PlayerState(queue = next, duration = next.current?.duration ?: 0.0, from = from)
         exo.stop()
         exo.repeatMode = mode(next.repeat)
         exo.setMediaItems(next.tracks.map(::mediaItem), next.index.coerceAtLeast(0), (position * 1000).toLong())
@@ -450,11 +488,11 @@ class PlayerController(
             startPending = true
             retried = false
             val index = exo.currentMediaItemIndex
+            _position.value = exo.currentPosition / 1000.0
             _state.update { s ->
                 val q = s.queue.copy(index = index.coerceAtMost(s.queue.tracks.lastIndex))
                 s.copy(queue = q, duration = q.current?.duration ?: 0.0, error = null, errorRetry = false)
             }
-            _position.value = exo.currentPosition / 1000.0
             sync()
             saveResume()
             if (exo.isPlaying) started()
@@ -474,8 +512,13 @@ class PlayerController(
             _position.value = new.positionMs / 1000.0
         }
 
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) sleep.songEnded()
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
+                sleep.songEnded()
                 finishListening()
                 startPending = true
                 exo.pause()
@@ -576,6 +619,7 @@ class PlayerController(
                 if (queue.index == index && exo.playerError != null) exo.prepare()
                 return@launch
             }
+            ErrorLog.report("wiedergabe", error.errorCodeName, error)
             val broken = error.errorCode in 3000..4999 // Datei defekt oder nicht abspielbar
             val next = errors.failed(!followsOther && (cause == Cause.UNAVAILABLE || broken), index + 1 < queue.tracks.size)
             if (next == ErrorStreak.Next.SKIP) {
@@ -629,6 +673,8 @@ class PlayerController(
     private companion object {
         const val TAG = "Wavely"
         const val RESUME = "resume.json"
+        const val LOUDNESS = "loudness.json"
+        const val MAX_LOUDNESS = 3000
         const val TICK_MS = 500L
         const val PRELOAD_US = 10_000_000L
     }
