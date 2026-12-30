@@ -59,6 +59,7 @@ also gleichzeitig entstehen:
 | Abschnitt auf der Startseite | `homeSection` |
 | Eintrag im Song-Menü | `trackActions` |
 | Reiter in der großen Player-Ansicht | `playerPanel` |
+| Hinweis über dem Mini-Player | `banner` |
 | eigene Datei statt Stream | `localFile` |
 | beim Start loslegen | `start(graph)` |
 
@@ -68,15 +69,27 @@ Noch leer:
 | --- | --- | --- |
 | `feature/offline` | `offline.rs` | `localFile`, `graph.streams`, `ChunkedStream`, Einstellung `downloadQuality` |
 | `feature/lyrics` | `services/lyrics.rs` | `playerPanel`, `graph.player.position` |
-| `feature/recap` | `recap.rs` | `PlayerEvent.Finished` → `plays.jsonl` |
-| `feature/points` | `points.rs` | `PlayerEvent.Progress`/`Finished`, `account.firestore` |
 | `feature/friends` | `friends.rs` | `account.firestore`, `PlayerEvent.Started` |
 | `feature/together` | `together.rs` | `player.interceptor`, `player.direct { }`, `player.followsOther` |
 | `feature/sharedplaylists` | `shared.rs` | `account.firestore` |
-| `feature/sync` | `../docs/geraete-abgleich.md` | `settings.changes`/`applyRemote`, `graph.history`, `player.events` |
 
-Hängt eine Funktion von einer anderen ab: gemeinsam hören braucht die Freundesliste, der Rückblick und die
-Punkte zählen dieselben gehörten Songs (`plays.jsonl`), der Abgleich überträgt sie.
+Schon fertig und zum Mitbenutzen:
+
+| Baustein | Wofür |
+| --- | --- |
+| `graph.plays` | gehörte Songs (`stats/plays.jsonl`), auch für Tagesmixe; `heard` meldet jeden neuen |
+| `PointsFeature.points` | `songSent`/`playlistSent` nach erfolgreichem Senden, `togetherWithOthers` setzen, solange jemand mithört |
+| `RecapFeature.savePlaylist` | setzen, dann bietet die Story „Als Playlist speichern“ an |
+
+Gemeinsam hören braucht die Freundesliste. Rückblick, Punkte und Abgleich benutzen dieselbe Hörstatistik.
+
+### Gleiche Regeln wie am PC
+
+Punkte, Challenges, IDs in der Cloud und Rückblick-Zahlen müssen genau zum Windows-Code passen. Die
+Vergleichswerte in `app/src/test/resources/reference.json` erzeugt der echte Rust-Code. Nach Änderungen an
+`points.rs`, `challenges.rs`, `dedupe.rs` oder `story_stats.rs` in `app/src/test/reference` neu erzeugen:
+`cargo run --offline > ../resources/reference.json`. Der Abgleich wird gegen `FakeFirestore` getestet, nie
+gegen das echte Firebase.
 
 ### Regeln
 

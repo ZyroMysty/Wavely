@@ -25,7 +25,7 @@ import app.wavely.android.youtube.YouTubeFeature
 val features: List<Feature> = listOf(
     HomeFeature, SearchFeature, LibraryFeature, ProfileFeature, BrowseFeature,
     AccountFeature, YouTubeFeature,
-    // Noch leer:
+    // Noch leer: Freunde, gemeinsam hören, gemeinsame Playlists, Songtexte, Offline
     FriendsFeature, TogetherFeature, SharedPlaylistsFeature, PointsFeature, RecapFeature,
     LyricsFeature, OfflineFeature, SyncFeature,
     SettingsFeature,
