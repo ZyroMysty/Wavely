@@ -130,6 +130,17 @@ class PlayerController(
     /** Autoplay und Weiterspringen nach Fehlern aussetzen (Mitglied im Raum, Rückblick-Story) */
     var followsOther = false
 
+    /** Festes Tempo statt dem aus den Einstellungen; gemeinsam hören heißt für alle gleich schnell */
+    var speedOverride: Float? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            applySpeed()
+        }
+
+    /** Zeigt nur den Stand eines anderen Geräts, hier läuft nichts (siehe [mirror]) */
+    private var mirrored = false
+
     val exo: ExoPlayer = ExoPlayer.Builder(context)
         .setMediaSourceFactory(
             ProgressiveMediaSource.Factory(TrackDataSource.Factory(http, sources.audio) as DataSource.Factory).setLoadErrorHandlingPolicy(NoRetry),
@@ -164,10 +175,7 @@ class PlayerController(
         exo.preloadConfiguration = ExoPlayer.PreloadConfiguration(PRELOAD_US)
         exo.addListener(Listener())
         restore()
-        scope.launch { settings.state.map { it.playbackRate to it.preservePitch }.distinctUntilChanged().collect { (rate, keep) ->
-            val speed = rate.coerceIn(0.25f, 3f)
-            exo.playbackParameters = PlaybackParameters(speed, if (keep) 1f else speed)
-        } }
+        scope.launch { settings.state.map { it.playbackRate to it.preservePitch }.distinctUntilChanged().collect { applySpeed() } }
         scope.launch {
             while (true) {
                 delay(TICK_MS)
@@ -294,6 +302,68 @@ class PlayerController(
     private fun order(rest: List<Track>, first: Track?) =
         if (settings.value.smartShuffle) sources.shuffle().order(rest, first) else rest.shuffled()
 
+    private fun applySpeed() {
+        val speed = (speedOverride ?: settings.value.playbackRate).coerceIn(0.25f, 3f)
+        exo.playbackParameters = PlaybackParameters(speed, if (speedOverride != null || settings.value.preservePitch) 1f else speed)
+    }
+
+    // --- Für „Zusammen hören“ -------------------------------------------------------------
+
+    /** Genauer Stand von jetzt ([state] und [position] hinken bis zu einer halben Sekunde hinterher) */
+    class Live(
+        /** Sekunden */
+        val position: Double,
+        /** Soll laufen */
+        val playing: Boolean,
+        val loading: Boolean,
+        /** Song ist geladen oder lädt */
+        val ready: Boolean,
+        /** Das System hält den Ton gerade an (Anruf) */
+        val suppressed: Boolean,
+    )
+
+    val live: Live
+        get() {
+            val recovering = recovery?.isActive == true
+            val ready = exo.playbackState == Player.STATE_READY || exo.playbackState == Player.STATE_BUFFERING
+            return Live(
+                position = exo.currentPosition / 1000.0,
+                playing = exo.playWhenReady && (ready || recovering),
+                loading = exo.playWhenReady && (exo.playbackState == Player.STATE_BUFFERING || recovering),
+                ready = ready,
+                suppressed = exo.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+            )
+        }
+
+    /** Am Ende des Songs anhalten, statt selbst weiterzuschalten */
+    fun stopAfterEachTrack(on: Boolean) {
+        exo.pauseAtEndOfMediaItems = on
+    }
+
+    /** Andere Warteschlange um den laufenden Song herum; er selbst muss derselbe bleiben und spielt weiter */
+    fun updateQueue(next: PlayQueue) {
+        exo.repeatMode = mode(next.repeat)
+        setQueue(next)
+    }
+
+    /** Nur den Regler schon dorthin stellen, gesprungen wird gleich (geplanter Zeitpunkt) */
+    fun showPosition(seconds: Double) {
+        _position.value = seconds
+    }
+
+    /** Fernbedienung: Song, Warteschlange und Stelle eines anderen Geräts zeigen. Endet mit [playQueue]. */
+    fun mirror(queue: PlayQueue, playing: Boolean, loading: Boolean, position: Double) {
+        if (!mirrored) {
+            finishListening()
+            recovery?.cancel()
+            mirrored = true
+            exo.stop()
+            exo.clearMediaItems()
+        }
+        _state.value = PlayerState(queue, playing, loading, queue.current?.duration ?: 0.0)
+        _position.value = position
+    }
+
     // --- Übertragung an ExoPlayer ----------------------------------------------------
 
     private fun goTo(index: Int) {
@@ -307,6 +377,7 @@ class PlayerController(
 
     private fun load(next: PlayQueue, position: Double) {
         recovery?.cancel()
+        mirrored = false
         retried = false
         startPending = true
         errors.reset()
@@ -323,7 +394,7 @@ class PlayerController(
         val old = queue
         if (next == old) return
         _state.update { it.copy(queue = next, duration = if (old.current == null) next.current?.duration ?: 0.0 else it.duration) }
-        if (next.tracks != old.tracks) transfer(old, next)
+        if (next.tracks != old.tracks && !mirrored) transfer(old, next)
         preparedFor = null
         saveResume()
     }
@@ -415,6 +486,7 @@ class PlayerController(
     }
 
     private fun sync() {
+        if (mirrored) return
         val ready = exo.playbackState
         val known = exo.duration.takeIf { it != C.TIME_UNSET && it > 0 }?.div(1000.0)
         _state.update {
@@ -530,6 +602,7 @@ class PlayerController(
     // --- Merken und Wiederherstellen ------------------------------------------------------
 
     fun saveResume() {
+        if (mirrored) return
         lastSave = System.currentTimeMillis()
         val q = queue
         val at = _position.value
