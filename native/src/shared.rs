@@ -13,6 +13,7 @@
 //! Beim Teilen wird zuerst das Dokument angelegt, dann kommen die Songs. Solange steht `rev` auf
 //! `NOT_READY` (wie in der Android-App): So eine Playlist gilt noch nicht als geteilt und wird beim
 //! Abgleich übersprungen – sonst würde nach einem Abbruch eine halbe Liste die eigene ersetzen.
+//! Beim Beenden der Freigabe genauso: erst `NOT_READY`, dann hier umstellen, dann löschen.
 //!
 //! Einladen geht über inbox/ (Art "shared", mit Spamschutz wie bei Songs/Playlists). Wer
 //! annimmt, trägt sich selbst in `members` ein (das erlauben die Regeln nur Eingeladenen).
@@ -200,6 +201,11 @@ fn field_write(id: &str, data: Value) -> Value {
         "updateMask": { "fieldPaths": fields },
         "currentDocument": { "exists": true }
     })
+}
+
+/// Freigabe beenden: niemand mehr dabei außer dem Besitzer, und für alle Geräte „nicht geteilt“
+fn unshare_write(id: &str, owner: &str) -> Value {
+    field_write(id, json!({ "rev": NOT_READY, "members": [owner], "invited": [] }))
 }
 
 /// Vorgemerkte Änderungen einer Playlist → Schreibvorgänge. Zwei Gruppen: Hinzufügen/Entfernen/
@@ -471,7 +477,11 @@ impl App {
         if self.account.logged_in().is_none() {
             return false;
         }
-        let ops = std::mem::take(&mut self.playlists.lock().unwrap().ops);
+        let ops = {
+            let mut playlists = self.playlists.lock().unwrap();
+            playlists.sending = std::mem::take(&mut playlists.ops);
+            playlists.sending.clone()
+        };
         if ops.is_empty() {
             return false;
         }
@@ -484,15 +494,34 @@ impl App {
         let mut retry: Vec<SharedOp> = Vec::new();
         let mut bumps: HashMap<String, i64> = HashMap::new();
         let mut refetch: Vec<String> = Vec::new();
+        let mut reload: Vec<String> = Vec::new();
         for id in order {
-            let group: Vec<SharedOp> = ops.iter().filter(|o| o.playlist() == id).cloned().collect();
-            let (main, moves) = op_writes(&id, &group);
-            for (writes, is_move) in [(main, false), (moves, true)] {
-                if writes.is_empty() {
+            let mut group: Vec<SharedOp> = ops.iter().filter(|o| o.playlist() == id).cloned().collect();
+            for is_move in [false, true] {
+                let writes = |group: &[SharedOp]| {
+                    let (main, moves) = op_writes(&id, group);
+                    if is_move { moves } else { main }
+                };
+                let mut batch = writes(&group);
+                if batch.is_empty() {
                     continue;
                 }
-                let counts = writes.iter().any(|w| w.get("transform").is_some());
-                match self.account.commit(writes).await {
+                let counts = batch.iter().any(|w| w.get("transform").is_some());
+                let mut result = self.account.commit(batch).await;
+                // Beim letzten Mal kam der Song doch an (nur die Antwort ging verloren): ohne ihn nochmal
+                if !is_move && result.as_ref().is_err_and(|e| e.contains("already exists")) {
+                    result = match self.shared_items(&id).await {
+                        Ok(there) => {
+                            let there: HashSet<String> = there.into_iter().map(|i| i.id).collect();
+                            group.retain(|o| !matches!(o, SharedOp::Add { item, .. } if there.contains(&item.id)));
+                            reload.push(id.clone());
+                            batch = writes(&group);
+                            if batch.is_empty() { Ok(()) } else { self.account.commit(batch).await }
+                        }
+                        Err(e) => Err(e),
+                    };
+                }
+                match result {
                     Ok(()) => {
                         if counts {
                             *bumps.entry(id.clone()).or_default() += 1;
@@ -512,12 +541,17 @@ impl App {
             }
         }
         let mut playlists = self.playlists.lock().unwrap();
+        // Inzwischen abgemeldet: nichts mehr davon behalten
+        if playlists.sending.is_empty() {
+            return false;
+        }
+        playlists.sending.clear();
         // Was am Netz scheiterte, beim nächsten Mal zuerst
         retry.append(&mut playlists.ops);
         playlists.ops = retry;
         for p in playlists.list.iter_mut() {
             if let Some(s) = p.shared.as_mut() {
-                if refetch.contains(&p.id) {
+                if refetch.contains(&p.id) || reload.contains(&p.id) {
                     s.rev = -1;
                 } else if let Some(n) = bumps.get(&p.id) {
                     // Eigene Änderungen: nicht deswegen neu laden (andere zählen weiter hoch)
@@ -525,6 +559,7 @@ impl App {
                 }
             }
         }
+        playlists.save(&self.store);
         !refetch.is_empty()
     }
 
@@ -566,8 +601,17 @@ impl App {
             let mut playlists = self.playlists.lock().unwrap();
             let now = now_ms();
             for (id, name, shared, created) in &remote {
-                // Wird gerade erst hochgeladen (oder das Teilen ist abgebrochen): hier nichts ändern
-                if busy.contains(id) || shared.rev == NOT_READY {
+                if busy.contains(id) {
+                    continue;
+                }
+                if shared.rev == NOT_READY {
+                    // Meine, und hier noch geteilt: Die Freigabe wurde beendet. Sonst wird sie gerade
+                    // erst hochgeladen (oder das Teilen ist abgebrochen): hier nichts ändern.
+                    if shared.is_owner(&me.uid) && playlists.get(id).is_some_and(|p| p.shared.is_some()) {
+                        playlists.become_own(id);
+                        self.account.forget_playlist(id);
+                        changed = true;
+                    }
                     continue;
                 }
                 match playlists.list.iter_mut().find(|p| &p.id == id) {
@@ -603,14 +647,15 @@ impl App {
                 }
             }
             // Nicht mehr dabei (entfernt, verlassen, Freigabe beendet)
+            let there = |id: &str| remote.iter().any(|(r, _, s, _)| r == id && s.rev != NOT_READY);
             let pending: HashSet<String> = playlists.ops.iter().map(|o| o.playlist().to_string()).collect();
             for p in playlists.list.iter() {
-                if p.shared.is_some() && !busy.contains(&p.id) && !pending.contains(&p.id) && !remote.iter().any(|(id, ..)| *id == p.id) {
+                if p.shared.is_some() && !busy.contains(&p.id) && !pending.contains(&p.id) && !there(&p.id) {
                     gone.push((p.name.clone(), p.shared.as_ref().is_some_and(|s| s.is_owner(&me.uid))));
                 }
             }
             if !gone.is_empty() {
-                playlists.list.retain(|p| p.shared.is_none() || busy.contains(&p.id) || pending.contains(&p.id) || remote.iter().any(|(id, ..)| *id == p.id));
+                playlists.list.retain(|p| p.shared.is_none() || busy.contains(&p.id) || pending.contains(&p.id) || there(&p.id));
                 changed = true;
             }
         }
@@ -660,6 +705,7 @@ impl App {
             let mut p = self.playlists.lock().unwrap();
             p.list.retain(|p| p.shared.is_none());
             p.ops.clear();
+            p.sending.clear();
             p.me = Member::default();
         }
         self.playlists_changed_local();
@@ -809,38 +855,39 @@ impl App {
     /// Freigabe beenden (Besitzer): Die Playlist wird wieder eine eigene (mit allen Songs);
     /// `delete`: ganz löschen
     pub fn shared_end(self: &Arc<Self>, id: String, delete: bool) {
-        self.friend_spawn(move |app: Arc<App>, _: String| async move {
+        self.friend_spawn(move |app: Arc<App>, me: String| async move {
             let _guard = app.shared.lock.lock().await;
-            // Eigene noch nicht hochgeladene Änderungen sind mit dem Löschen hinfällig
-            app.playlists.lock().unwrap().ops.retain(|o| o.playlist() != id);
-            app.shared.busy.lock().unwrap().insert(id.clone());
-            let result = delete_all(&app.account, &id).await;
-            let name = {
-                let mut playlists = app.playlists.lock().unwrap();
-                let name = playlists.get(&id).map(|p| p.name.clone()).unwrap_or_default();
-                if result.is_ok() {
-                    if delete {
-                        playlists.list.retain(|p| p.id != id);
-                    } else if let Some(p) = playlists.list.iter_mut().find(|p| p.id == id) {
-                        p.shared = None;
-                        p.updated_at = now_ms();
-                        for item in p.items.iter_mut() {
-                            item.added_by.clear();
-                            item.added_by_name.clear();
-                            item.pos = 0.0;
-                        }
-                    }
-                    // Unter users/{uid}/playlists wieder hochladen (bzw. gelöscht lassen)
-                    playlists.deleted.retain(|d| *d != id);
-                    if delete {
-                        playlists.deleted.push(id.clone());
-                    }
+            // Songs, die andere gerade erst hinzugefügt haben, sollen bleiben
+            app.shared_flush_locked().await;
+            let (name, rev) = {
+                let p = app.playlists.lock().unwrap();
+                let Some(list) = p.get(&id) else { return Err("Die Playlist gibt es nicht mehr.".into()) };
+                if !delete && p.ops.iter().any(|o| o.playlist() == id) {
+                    return Err("Keine Verbindung – bist du online?".into());
                 }
-                name
+                (list.name.clone(), list.shared.as_ref().map(|s| s.rev))
             };
+            let newer = match app.account.get_doc(&doc_path(&id)).await? {
+                Some(doc) if !delete && Some(parse_doc(&doc).1.rev) != rev => Some(app.shared_items(&id).await?),
+                _ => None,
+            };
+            // Ab hier gilt sie für alle als nicht mehr geteilt; was schiefgeht, trifft nur noch Reste in der Cloud
+            app.account.commit(vec![unshare_write(&id, &me)]).await?;
+            {
+                let mut playlists = app.playlists.lock().unwrap();
+                if let Some(items) = newer {
+                    playlists.set_shared_items(&id, items);
+                }
+                playlists.become_own(&id);
+                if delete {
+                    playlists.delete(&id);
+                }
+                playlists.save(&app.store);
+            }
             app.account.forget_playlist(&id);
-            app.shared.busy.lock().unwrap().remove(&id);
-            result?;
+            if let Err(e) = delete_all(&app.account, &id).await {
+                eprintln!("[gemeinsam] Reste von {id} nicht gelöscht: {e}");
+            }
             app.shared_done();
             if delete {
                 let a = app.clone();

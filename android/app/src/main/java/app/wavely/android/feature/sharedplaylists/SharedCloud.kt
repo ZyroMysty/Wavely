@@ -126,6 +126,12 @@ object SharedCloud {
     /** Aus den Listen [fields] (`members`, `invited`) austragen */
     fun out(id: String, uid: String, vararg fields: String) = fields.fold(touch(id)) { w, f -> w.removeFromArray(f, listOf(JsonPrimitive(uid))) }
 
+    /** Freigabe beenden: niemand mehr dabei außer dem Besitzer, und für alle Geräte „nicht geteilt“ */
+    fun unshare(id: String, owner: String) = Write.merge(
+        path(id),
+        JsonObject(mapOf("rev" to JsonPrimitive(NOT_READY), "members" to JsonArray(listOf(JsonPrimitive(owner))), "invited" to JsonArray(emptyList()))),
+    ).onlyIfExists(true)
+
     fun set(id: String, field: String, value: String) = Write.merge(path(id), JsonObject(mapOf(field to JsonPrimitive(value)))).onlyIfExists(true)
 
     /** Alle Songs und dann die Playlist selbst löschen (nur der Besitzer) */

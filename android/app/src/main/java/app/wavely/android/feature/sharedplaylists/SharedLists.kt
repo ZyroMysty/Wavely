@@ -57,7 +57,10 @@ class SharedLists(
     private suspend fun syncNow(force: String? = null) {
         val me = session() ?: return
         flush(me)
-        val remote = SharedCloud.query(db, me.uid).filter { it.shared.rev != SharedCloud.NOT_READY }.associateBy { it.id }
+        val (unready, ready) = SharedCloud.query(db, me.uid).partition { it.shared.rev == SharedCloud.NOT_READY }
+        val remote = ready.associateBy { it.id }
+        // Meine, und hier noch geteilt: Die Freigabe wurde beendet
+        for (d in unready) if (d.shared.isOwner(me.uid) && store.value[d.id]?.shared != null) edit(me) { it.own(d.id) }
         val before = store.value
         apply(me) { it.withShared(remote.values, force) }
         for (p in before.list) {
@@ -215,18 +218,30 @@ class SharedLists(
         val name = playlist(id).name
         // Songs, die andere gerade erst hinzugefügt haben, sollen bleiben
         if (!delete) flush(me)
-        val items = if (delete) emptyList() else SharedCloud.items(db, id)
-        SharedCloud.deleteAll(db, id)
+        val newer = if (!delete && SharedCloud.get(db, id)?.shared?.rev != playlist(id).shared?.rev) SharedCloud.items(db, id) else null
+        // Ab hier gilt sie für alle als nicht mehr geteilt; was schiefgeht, trifft nur noch Reste in der Cloud
+        db.commit(SharedCloud.unshare(id, me.uid))
         edit(me) { s ->
-            val ops = s.ops.filter { it.playlist != id }
-            val here = s[id] ?: return@edit s.copy(ops = ops)
-            if (delete) return@edit s.delete(id, now()).copy(ops = ops)
-            s.setSharedItems(id, withLocalFiles(items, here), 0, now()).edit(id) { p ->
-                p.copy(shared = null, updatedAt = p.touched(now()), items = p.items.map { it.copy(addedBy = "", addedByName = "", pos = 0.0) })
-            }.copy(ops = ops, deleted = s.deleted - id)
+            val here = s[id]
+            when {
+                here == null -> s.copy(ops = s.ops.filter { it.playlist != id })
+                delete -> s.delete(id, now()).let { d -> d.copy(ops = d.ops.filter { it.playlist != id }) }
+                newer != null -> s.setSharedItems(id, withLocalFiles(newer, here), 0, now()).own(id)
+                else -> s.own(id)
+            }
+        }
+        try {
+            SharedCloud.deleteAll(db, id)
+        } catch (e: IOException) {
+            Log.w("Wavely", "Reste einer geteilten Playlist löschen", e)
         }
         if (delete) "Playlist gelöscht" else "„$name“ ist wieder nur deine Playlist"
     }
+
+    /** Freigabe beendet: wieder eine eigene Playlist, mit allen Songs */
+    private fun Playlists.own(id: String) = edit(id) { p ->
+        p.copy(shared = null, updatedAt = p.touched(now()), items = p.items.map { it.copy(addedBy = "", addedByName = "", pos = 0.0) })
+    }.copy(ops = ops.filter { it.playlist != id }, deleted = deleted - id)
 
     suspend fun leave(id: String): String = lock.withLock {
         val me = me()

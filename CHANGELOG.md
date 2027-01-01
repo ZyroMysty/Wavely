@@ -3,7 +3,9 @@
 Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen wird daraus der Abschnitt der neuen Version; dessen Text zeigt Wavely im Update-Hinweis an.
 
 ## Unveröffentlicht
-- Behoben: Beim Teilen einer Playlist gehen keine Songs mehr verloren, wenn das Internet ausfällt
+
+## 1.3.0-test.2 – 2027-01-01
+- Behoben: Bei gemeinsamen Playlists gehen keine Songs und Änderungen mehr verloren, wenn das Internet ausfällt
 
 ## 1.3.0-test.1 – 2027-01-01
 - Einstellungen und Wochen-Challenges sind mit Wavely-Konto auf allen Geräten gleich

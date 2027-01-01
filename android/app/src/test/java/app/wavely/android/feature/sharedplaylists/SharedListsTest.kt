@@ -207,6 +207,23 @@ abstract class SharedScenarios {
     }
 
     @Test
+    fun interruptedEndKeepsAllSongs() = runBlocking {
+        val id = shareWithBob()
+        // Beim Löschen in der Cloud war das Internet weg: ein Teil der Songs fehlt dort schon
+        alice.db.commit(SharedCloud.unshare(id, alice.me.uid))
+        alice.db.commit(Write.delete("sharedPlaylists/$id/items/${alice.item(id, "a")}"))
+        bob.lists.sync()
+        assertNull(bob.store.value[id])
+        alice.lists.sync()
+        assertNull(alice.store.value[id]!!.shared)
+        assertEquals(listOf("a", "b"), alice.titles(id))
+        // … und noch einmal teilen räumt die Reste weg
+        alice.lists.invite(id, bob.me)
+        assertEquals(2, admin.list("sharedPlaylists/$id/items").size)
+        assertEquals(listOf("a", "b"), alice.titles(id))
+    }
+
+    @Test
     fun deleteForEveryone() = runBlocking {
         val id = shareWithBob()
         alice.lists.end(id, delete = true)
@@ -326,6 +343,17 @@ class SharedRulesTest : SharedScenarios() {
         val set = http.fetch(Request.Builder().url("$base:securityRules").put(body.toString().toRequestBody()).build())
         assertTrue(set.body, set.ok)
         assertTrue(http.fetch(Request.Builder().url("$base/databases/(default)/documents").delete().build()).ok)
+    }
+
+    /** Wer beim Beenden offline war, darf die Playlist danach nicht wieder aufwecken */
+    @Test
+    fun lateChangesDoNotReviveEndedPlaylist() = runBlocking {
+        val id = shareWithBob()
+        alice.db.commit(SharedCloud.unshare(id, alice.me.uid))
+        bob.store.add(id, listOf(track("c")))
+        bob.lists.sync()
+        assertNull(bob.store.value[id])
+        assertEquals("-1", admin.get("sharedPlaylists/$id").str("rev"))
     }
 
     @Test

@@ -92,7 +92,8 @@ impl Shared {
 }
 
 /// Vorgemerkte Änderung an einer gemeinsamen Playlist (für die Cloud)
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum SharedOp {
     Add { playlist: String, item: Item },
     Pos { playlist: String, item: String, pos: f64 },
@@ -166,6 +167,9 @@ pub fn sort_items(items: &mut [Item]) {
 struct File {
     version: u32,
     playlists: Vec<Playlist>,
+    /// Noch nicht hochgeladene Änderungen an gemeinsamen Playlists (überstehen einen Neustart)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    ops: Vec<SharedOp>,
 }
 
 pub fn new_id() -> String {
@@ -197,16 +201,19 @@ pub struct Playlists {
     pub me: Member,
     /// Noch nicht hochgeladene Änderungen an gemeinsamen Playlists
     pub ops: Vec<SharedOp>,
+    /// Davon gerade unterwegs (bis zur Antwort weiter gespeichert)
+    pub sending: Vec<SharedOp>,
 }
 
 impl Playlists {
     pub fn load(store: &crate::store::Store) -> Self {
         let file: File = serde_json::from_value(store.playlists_raw()).unwrap_or_default();
-        Self { list: file.playlists, ..Default::default() }
+        Self { list: file.playlists, ops: file.ops, ..Default::default() }
     }
 
     pub fn save(&self, store: &crate::store::Store) {
-        let file = File { version: 1, playlists: self.list.clone() };
+        let ops = self.sending.iter().chain(&self.ops).cloned().collect();
+        let file = File { version: 1, playlists: self.list.clone(), ops };
         if let Ok(value) = serde_json::to_value(&file) {
             store.save_playlists_raw(&value);
         }
@@ -406,6 +413,21 @@ impl Playlists {
         true
     }
 
+    /// Freigabe beendet: wieder eine eigene Playlist, mit allen Songs
+    pub fn become_own(&mut self, id: &str) {
+        self.ops.retain(|o| o.playlist() != id);
+        let Some(p) = self.list.iter_mut().find(|p| p.id == id) else { return };
+        p.shared = None;
+        p.updated_at = now_ms();
+        for item in p.items.iter_mut() {
+            item.added_by.clear();
+            item.added_by_name.clear();
+            item.pos = 0.0;
+        }
+        // Unter users/{uid}/playlists wieder hochladen
+        self.deleted.retain(|d| d != id);
+    }
+
     /// Songs einer gemeinsamen Playlist aus der Cloud übernehmen. Pfade lokaler Dateien (nur auf
     /// diesem PC bekannt) bleiben erhalten. Gibt zurück, ob sich etwas geändert hat.
     pub fn set_shared_items(&mut self, id: &str, mut items: Vec<Item>) -> bool {
@@ -524,6 +546,21 @@ mod tests {
         assert_eq!(p.list[0].name, "Neu");
         assert_eq!(p.deleted, [id.clone()]);
         assert!(matches!(&p.ops[..], [SharedOp::Remove { item, .. }, SharedOp::Add { .. }, SharedOp::Rename { .. }] if *item == before[1].id));
+    }
+
+    #[test]
+    fn pending_changes_survive_a_restart() {
+        let item = entry("a", 1.5);
+        let ops = vec![
+            SharedOp::Add { playlist: "p".into(), item },
+            SharedOp::Pos { playlist: "p".into(), item: "b".into(), pos: 2.0 },
+            SharedOp::Remove { playlist: "p".into(), item: "c".into() },
+            SharedOp::Rename { playlist: "p".into(), name: "Neu".into() },
+        ];
+        let text = serde_json::to_string(&File { version: 1, playlists: vec![], ops: ops.clone() }).unwrap();
+        assert_eq!(serde_json::from_str::<File>(&text).unwrap().ops, ops);
+        // Datei einer älteren Version
+        assert!(serde_json::from_str::<File>(r#"{"version":1,"playlists":[]}"#).unwrap().ops.is_empty());
     }
 
     #[test]
