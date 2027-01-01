@@ -10,6 +10,10 @@
 //! (Firestore-„increment“, ebenfalls ohne Konflikt); beim Abgleich (jede Minute, eine Abfrage)
 //! und beim Öffnen der Playlist werden die Songs nur neu geholt, wenn sich `rev` geändert hat.
 //!
+//! Beim Teilen wird zuerst das Dokument angelegt, dann kommen die Songs. Solange steht `rev` auf
+//! `NOT_READY` (wie in der Android-App): So eine Playlist gilt noch nicht als geteilt und wird beim
+//! Abgleich übersprungen – sonst würde nach einem Abbruch eine halbe Liste die eigene ersetzen.
+//!
 //! Einladen geht über inbox/ (Art "shared", mit Spamschutz wie bei Songs/Playlists). Wer
 //! annimmt, trägt sich selbst in `members` ein (das erlauben die Regeln nur Eingeladenen).
 //! Die Playlist liegt lokal mit in playlists.json (für die Seitenleiste und ohne Netz), wird
@@ -28,7 +32,7 @@ use crate::{
     nav::PageKind,
     pages::PageData,
     player::Track,
-    playlists::{sort_items, Item, Member, Playlist, Shared, SharedOp, MODE_ADD, MODE_EDIT},
+    playlists::{missing_items, sort_items, Item, Member, Playlist, Shared, SharedOp, MODE_ADD, MODE_EDIT},
     store::now_ms,
     App,
 };
@@ -38,6 +42,8 @@ pub const COLLECTION: &str = "sharedPlaylists";
 pub const MAX_MEMBERS: usize = 20;
 /// Höchstens so viele Songs (Firestore liest sie alle beim Öffnen)
 pub const MAX_ITEMS: usize = 2000;
+/// Stand von `rev`, solange die Songs noch hochgeladen werden
+const NOT_READY: i64 = -1;
 /// Beim Öffnen einer gemeinsamen Playlist höchstens so oft neu nachsehen
 const OPEN_REFRESH_MS: u64 = 15_000;
 
@@ -249,6 +255,33 @@ pub async fn delete_cloud_data(account: &Account, uid: &str) {
             let _ = account.commit(vec![remove_write(&id, "members", uid)]).await;
         }
     }
+}
+
+/// Neue gemeinsame Playlist mit allen Songs hochladen. Erst wenn alle da sind, gilt sie als
+/// geteilt (`rev` 0); bis dahin lässt der Abgleich sie in Ruhe.
+async fn upload_new(account: &Account, id: &str, name: &str, shared: &Shared, created: u64, items: &[Item]) -> Result<(), String> {
+    let create = || vec![create_write(id, name, shared, created)];
+    if let Err(e) = account.commit(create()).await {
+        if retry_later(&e) {
+            return Err(e);
+        }
+        // Ein früherer Versuch blieb auf halbem Weg stehen: weg damit und noch einmal
+        match account.get_doc(&doc_path(id)).await {
+            Ok(Some(doc)) if parse_doc(&doc).1.rev == NOT_READY => {}
+            Ok(Some(_)) => return Err("Die Playlist ist schon geteilt – sie wird gleich abgeglichen.".into()),
+            _ => return Err(e),
+        }
+        delete_all(account, id).await?;
+        account.commit(create()).await?;
+    }
+    let mut writes: Vec<Value> = items.iter().map(|item| item_write(id, item)).collect();
+    writes.push(bump(id));
+    if let Err(e) = account.commit(writes).await {
+        // Halb geteilt: aufräumen. Geht auch das nicht, macht es der nächste Versuch.
+        let _ = delete_all(account, id).await;
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// Alle Songs und dann die Playlist selbst löschen (nur der Besitzer)
@@ -495,6 +528,12 @@ impl App {
         !refetch.is_empty()
     }
 
+    /// Alle Songs einer gemeinsamen Playlist aus der Cloud
+    async fn shared_items(&self, id: &str) -> Result<Vec<Item>, String> {
+        let docs = self.account.list_docs_named(&format!("{}/items", doc_path(id))).await?;
+        Ok(docs.iter().filter_map(|(item, v)| parse_item(item, v)).collect())
+    }
+
     /// Abgleich: gemeinsame Playlists holen (eine Abfrage), Songs nur bei Änderungen.
     /// `force`: diese Playlist auf jeden Fall neu laden.
     pub async fn shared_sync(self: &Arc<Self>, force: Option<String>) {
@@ -520,16 +559,20 @@ impl App {
             .collect();
         let mut changed = false;
         let mut need: Vec<(String, i64)> = Vec::new();
+        let mut adopt: Vec<(String, String, Shared)> = Vec::new();
         let mut gone: Vec<(String, bool)> = Vec::new();
         {
             let busy = self.shared.busy.lock().unwrap().clone();
             let mut playlists = self.playlists.lock().unwrap();
             let now = now_ms();
             for (id, name, shared, created) in &remote {
-                if busy.contains(id) {
+                // Wird gerade erst hochgeladen (oder das Teilen ist abgebrochen): hier nichts ändern
+                if busy.contains(id) || shared.rev == NOT_READY {
                     continue;
                 }
                 match playlists.list.iter_mut().find(|p| &p.id == id) {
+                    // Hier noch eine eigene (Songs ohne „von wem“): nicht einfach ersetzen
+                    Some(p) if p.shared.is_none() || p.items.iter().any(|i| i.added_by.is_empty()) => adopt.push((id.clone(), name.clone(), shared.clone())),
                     Some(p) => {
                         let local_rev = p.shared.as_ref().map(|s| s.rev);
                         if local_rev != Some(shared.rev) || force.as_deref() == Some(id) {
@@ -578,9 +621,19 @@ impl App {
                 self.toast(&format!("„{name}“ wird nicht mehr mit dir geteilt"), false);
             }
         }
+        for (id, name, shared) in adopt {
+            let result = match self.shared_items(&id).await {
+                Ok(items) => self.shared_adopt(&id, &name, &shared, items, &me).await,
+                Err(e) => Err(e),
+            };
+            match result {
+                Ok(done) => changed |= done,
+                Err(e) => eprintln!("[gemeinsam] {id} noch nicht übernommen: {e}"),
+            }
+        }
         for (id, rev) in need {
-            let items = match self.account.list_docs_named(&format!("{}/items", doc_path(&id))).await {
-                Ok(docs) => docs.iter().filter_map(|(item, v)| parse_item(item, v)).collect::<Vec<_>>(),
+            let items = match self.shared_items(&id).await {
+                Ok(items) => items,
                 Err(e) => {
                     eprintln!("[gemeinsam] Songs von {id} nicht geladen: {e}");
                     continue;
@@ -700,53 +753,31 @@ impl App {
         });
     }
 
-    /// Eigene Playlist teilen: Dokument anlegen, Songs hochladen, dann hier umstellen
+    /// Eigene Playlist teilen: in die Cloud legen, dann hier umstellen
     async fn shared_create(self: &Arc<Self>, id: &str, name: &str, created: u64, me: &Member, friend: &Member, items: Vec<Item>) -> Result<(), String> {
-        let shared = Shared { owner: me.uid.clone(), members: vec![me.clone()], invited: vec![friend.clone()], mode: MODE_ADD.into(), rev: 0 };
-        self.account.commit(vec![create_write(id, name, &shared, created)]).await?;
+        let shared = Shared { owner: me.uid.clone(), members: vec![me.clone()], invited: vec![friend.clone()], mode: MODE_ADD.into(), rev: NOT_READY };
         // Bisherige Songs: von mir, Reihenfolge wie bisher
-        let items: Vec<Item> = items
-            .into_iter()
-            .enumerate()
-            .map(|(i, item)| Item { added_by: me.uid.clone(), added_by_name: me.name.clone(), pos: (i + 1) as f64, ..item })
-            .collect();
-        let writes: Vec<Value> = items.iter().map(|item| item_write(id, item)).collect();
-        if let Err(e) = self.account.commit(writes).await {
-            // Halb geteilt: wieder aufräumen
-            let _ = delete_all(&self.account, id).await;
-            return Err(e);
-        }
-        let mut playlists = self.playlists.lock().unwrap();
-        let Some(index) = playlists.list.iter().position(|p| p.id == id) else { return Ok(()) };
-        // Während des Hochladens hier geändert? Unterschiede als Änderungen nachreichen
-        let local = std::mem::take(&mut playlists.list[index].items);
-        let uploaded: HashSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
-        let still: HashSet<&str> = local.iter().map(|i| i.id.as_str()).collect();
-        let mut ops = Vec::new();
-        for item in &items {
-            if !still.contains(item.id.as_str()) {
-                ops.push(SharedOp::Remove { playlist: id.to_string(), item: item.id.clone() });
-            }
-        }
-        let mut merged: Vec<Item> = Vec::new();
-        for item in local {
-            if let Some(up) = items.iter().find(|u| u.id == item.id) {
-                merged.push(Item { track: item.track, ..up.clone() });
-            } else if !uploaded.contains(item.id.as_str()) {
-                let pos = merged.last().map(|m| m.pos + 0.5).unwrap_or(0.5);
-                let new = Item { added_by: me.uid.clone(), added_by_name: me.name.clone(), pos, ..item };
-                ops.push(SharedOp::Add { playlist: id.to_string(), item: new.clone() });
-                merged.push(new);
-            }
-        }
-        let p = &mut playlists.list[index];
-        p.items = merged;
-        p.shared = Some(shared);
-        p.updated_at = now_ms();
-        // Unter users/{uid}/playlists als gelöscht markieren (liegt jetzt unter sharedPlaylists/)
-        playlists.deleted.push(id.to_string());
-        playlists.ops.extend(ops);
+        let uploaded = missing_items(&items, &[], me);
+        upload_new(&self.account, id, name, &shared, created, &uploaded).await?;
+        self.playlists.lock().unwrap().become_shared(id, name, Shared { rev: 0, ..shared }, &uploaded, &items, name);
         Ok(())
+    }
+
+    /// In der Cloud geteilt, hier aber noch eine eigene Playlist (Teilen abgebrochen, oder an einem
+    /// anderen Gerät geteilt): Songs, die dort fehlen, zuerst hochladen und erst dann umstellen.
+    /// Klappt das nicht, bleibt hier alles, wie es ist.
+    async fn shared_adopt(self: &Arc<Self>, id: &str, name: &str, shared: &Shared, cloud: Vec<Item>, me: &Member) -> Result<bool, String> {
+        let Some((before, name_before)) = self.playlists.lock().unwrap().get(id).map(|p| (p.items.clone(), p.name.clone())) else { return Ok(false) };
+        let mut cloud = cloud;
+        let missing = missing_items(&before, &cloud, me);
+        let mut rev = shared.rev;
+        if !missing.is_empty() {
+            let ops: Vec<SharedOp> = missing.iter().map(|i| SharedOp::Add { playlist: id.to_string(), item: i.clone() }).collect();
+            self.account.commit(op_writes(id, &ops).0).await?;
+            rev += 1;
+            cloud.extend(missing);
+        }
+        Ok(self.playlists.lock().unwrap().become_shared(id, name, Shared { rev, ..shared.clone() }, &cloud, &before, &name_before))
     }
 
     /// Rechte der Mitglieder ändern (nur Besitzer)

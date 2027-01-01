@@ -6,6 +6,8 @@
 //! `App::shared_flush` einzeln hochgeladen: jeder Song ist ein eigenes Dokument, die Reihenfolge
 //! eine Zahl (`pos`) – so gehen bei gleichzeitigen Änderungen keine Songs verloren.
 
+use std::collections::{HashMap, HashSet};
+
 use serde::{Deserialize, Serialize};
 
 use crate::{player::Track, store::now_ms};
@@ -120,6 +122,38 @@ pub fn pos_between(prev: Option<f64>, next: Option<f64>) -> f64 {
         (None, Some(n)) => n - 1.0,
         (Some(p), Some(n)) => (p + n) / 2.0,
     }
+}
+
+/// Songs, die nur hier und nicht in der Cloud liegen – als Einträge von `me`, mit einer Stelle
+/// zwischen den Nachbarn, die es dort schon gibt
+pub fn missing_items(local: &[Item], cloud: &[Item], me: &Member) -> Vec<Item> {
+    let known: HashMap<&str, f64> = cloud.iter().map(|i| (i.id.as_str(), i.pos)).collect();
+    let end = cloud.iter().map(|i| i.pos).fold(0.0, f64::max);
+    let mut out = Vec::new();
+    let mut prev: Option<f64> = None;
+    let mut i = 0;
+    while i < local.len() {
+        if let Some(pos) = known.get(local[i].id.as_str()) {
+            prev = Some(*pos);
+            i += 1;
+            continue;
+        }
+        // Alle fehlenden hintereinander gleichmäßig in die Lücke
+        let run = local[i..].iter().take_while(|l| !known.contains_key(l.id.as_str())).count();
+        let next = local.get(i + run).map(|l| known[l.id.as_str()]);
+        let (from, step) = match (prev, next) {
+            (Some(p), Some(n)) if n > p => (p, (n - p) / (run + 1) as f64),
+            (None, Some(n)) => (n - (run + 1) as f64, 1.0),
+            (Some(_), None) | (None, None) => (end, 1.0),
+            // Dort anders sortiert: gleich hinter den Vorgänger
+            (Some(p), Some(_)) => (p, 1.0 / (run + 1) as f64),
+        };
+        for (k, item) in local[i..i + run].iter().enumerate() {
+            out.push(Item { added_by: me.uid.clone(), added_by_name: me.name.clone(), pos: from + step * (k + 1) as f64, ..item.clone() });
+        }
+        i += run;
+    }
+    out
 }
 
 /// Reihenfolge einer gemeinsamen Playlist: nach Stelle, bei Gleichstand nach Zeit und ID
@@ -337,6 +371,41 @@ impl Playlists {
         true
     }
 
+    /// Eigene Playlist auf „gemeinsam“ umstellen: `cloud` sind die Songs, die jetzt in der Cloud
+    /// liegen, `before` und `name_before` der Stand von hier, als das Hochladen begann. Was sich
+    /// seitdem hier geändert hat, wird als Änderung nachgereicht – es geht kein Song verloren.
+    pub fn become_shared(&mut self, id: &str, name: &str, shared: Shared, cloud: &[Item], before: &[Item], name_before: &str) -> bool {
+        let me = self.me.clone();
+        let Some(p) = self.list.iter_mut().find(|p| p.id == id) else { return false };
+        let here: HashMap<&str, &Item> = p.items.iter().map(|i| (i.id.as_str(), i)).collect();
+        let started: HashSet<&str> = before.iter().map(|i| i.id.as_str()).collect();
+        let mut items = Vec::new();
+        for item in cloud {
+            match here.get(item.id.as_str()) {
+                // Pfade lokaler Dateien kennt nur dieser PC
+                Some(own) => items.push(Item { track: own.track.clone(), ..item.clone() }),
+                None if started.contains(item.id.as_str()) => self.ops.push(SharedOp::Remove { playlist: id.to_string(), item: item.id.clone() }),
+                None => items.push(item.clone()),
+            }
+        }
+        for item in missing_items(&p.items, cloud, &me) {
+            self.ops.push(SharedOp::Add { playlist: id.to_string(), item: item.clone() });
+            items.push(item);
+        }
+        sort_items(&mut items);
+        if p.name == name_before {
+            p.name = name.to_string();
+        } else {
+            self.ops.push(SharedOp::Rename { playlist: id.to_string(), name: p.name.clone() });
+        }
+        p.items = items;
+        p.shared = Some(shared);
+        p.updated_at = now_ms();
+        // Unter users/{uid}/playlists gilt sie als gelöscht (liegt jetzt unter sharedPlaylists/)
+        self.deleted.push(id.to_string());
+        true
+    }
+
     /// Songs einer gemeinsamen Playlist aus der Cloud übernehmen. Pfade lokaler Dateien (nur auf
     /// diesem PC bekannt) bleiben erhalten. Gibt zurück, ob sich etwas geändert hat.
     pub fn set_shared_items(&mut self, id: &str, mut items: Vec<Item>) -> bool {
@@ -417,6 +486,44 @@ mod tests {
 
     fn ids(p: &Playlists, id: &str) -> Vec<String> {
         p.get(id).unwrap().items.iter().map(|i| i.track.id.clone()).collect()
+    }
+
+    fn entry(id: &str, pos: f64) -> Item {
+        Item { id: id.into(), track: track(id), pos, ..Default::default() }
+    }
+
+    #[test]
+    fn missing_songs_keep_their_place() {
+        let me = Member { uid: "me".into(), name: "Ich".into() };
+        let local: Vec<Item> = ["a", "b", "c", "d", "e"].iter().map(|i| entry(i, 0.0)).collect();
+        for cloud in [vec![], vec![entry("a", 1.0)], vec![entry("c", 3.0)], vec![entry("a", 1.0), entry("d", 4.0)], vec![entry("b", 2.0), entry("e", 5.0)]] {
+            let mut all = missing_items(&local, &cloud, &me);
+            assert!(all.iter().all(|i| i.added_by == "me" && i.added_by_name == "Ich"));
+            all.extend(cloud);
+            sort_items(&mut all);
+            assert_eq!(all.iter().map(|i| i.id.as_str()).collect::<String>(), "abcde");
+        }
+    }
+
+    #[test]
+    fn become_shared_loses_nothing() {
+        let mut p = Playlists { me: Member { uid: "me".into(), name: "Ich".into() }, ..Default::default() };
+        let id = p.create("Test", vec![track("a"), track("b"), track("c")]);
+        p.list[0].items[0].track.path = Some("C:\\a.mp3".into());
+        let before = p.list[0].items.clone();
+        let mut cloud = missing_items(&before, &[], &p.me);
+        cloud[0].track.path = None;
+        cloud.push(Item { id: "friend".into(), track: track("f"), added_by: "bob".into(), pos: 9.0, ..Default::default() });
+        // Während des Hochladens: b entfernt, x hinzugefügt, umbenannt
+        assert!(p.remove_item(&id, 1));
+        p.insert(&id, 1, vec![track("x")]);
+        p.rename(&id, "Neu");
+        assert!(p.become_shared(&id, "Test", Shared::default(), &cloud, &before, "Test"));
+        assert_eq!(ids(&p, &id), ["a", "x", "c", "f"]);
+        assert_eq!(p.list[0].items[0].track.path.as_deref(), Some("C:\\a.mp3"));
+        assert_eq!(p.list[0].name, "Neu");
+        assert_eq!(p.deleted, [id.clone()]);
+        assert!(matches!(&p.ops[..], [SharedOp::Remove { item, .. }, SharedOp::Add { .. }, SharedOp::Rename { .. }] if *item == before[1].id));
     }
 
     #[test]

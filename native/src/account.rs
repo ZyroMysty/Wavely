@@ -49,6 +49,15 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+/// Firestore-Dokumente über REST. Nur im Testmodus lässt sich die Adresse auf den Emulator
+/// umstellen (`WAVELY_TEST_FIRESTORE`, z. B. http://127.0.0.1:8189).
+fn documents_url() -> String {
+    let testing = cfg!(test) || std::env::var_os("WAVELY_TEST_STEPS").is_some();
+    let host = std::env::var("WAVELY_TEST_FIRESTORE").ok().filter(|h| testing && !h.is_empty());
+    let host = host.as_deref().unwrap_or("https://firestore.googleapis.com");
+    format!("{host}/v1/projects/{PROJECT}/databases/(default)/documents")
+}
+
 /// Firebase-Fehlercodes in verständliche Sätze (wie errorText in account.svelte.js)
 fn error_text(code: &str) -> String {
     let code = code.split(' ').next().unwrap_or(code);
@@ -275,7 +284,7 @@ impl Account {
     }
 
     fn docs_url(path: &str) -> String {
-        format!("https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents/{path}")
+        format!("{}/{path}", documents_url())
     }
 
     async fn get(&self, url: &str) -> Result<Value, String> {
@@ -377,7 +386,7 @@ impl Account {
     /// Abfrage über eine Sammlung: nur Gleich-Filter (`EQUAL`, `ARRAY_CONTAINS`) – dafür braucht
     /// Firestore keine eigenen Indizes. Ergebnis: (Dokument-ID, Inhalt)
     pub async fn query(&self, collection: &str, filters: &[(&str, &str, Value)]) -> Result<Vec<(String, Value)>, String> {
-        let url = format!("https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents:runQuery");
+        let url = format!("{}:runQuery", documents_url());
         let filters: Vec<Value> = filters
             .iter()
             .map(|(field, op, value)| json!({ "fieldFilter": { "field": { "fieldPath": field }, "op": op, "value": to_value(value) } }))
@@ -404,7 +413,7 @@ impl Account {
         if paths.is_empty() {
             return Ok(Vec::new());
         }
-        let url = format!("https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents:batchGet");
+        let url = format!("{}:batchGet", documents_url());
         let names: Vec<String> = paths.iter().map(|p| doc_name(p)).collect();
         let value = self.post(&url, json!({ "documents": names })).await?;
         let prefix = doc_name("");
@@ -483,7 +492,7 @@ impl Account {
 
     /// Admins: Fehlerberichte seit `since` (RFC 3339), neueste zuerst, höchstens `limit`
     pub async fn fetch_errors(&self, since: &str, limit: u32) -> Result<Vec<Value>, String> {
-        let url = format!("https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents:runQuery");
+        let url = format!("{}:runQuery", documents_url());
         let body = json!({
             "structuredQuery": {
                 "from": [{ "collectionId": "errors" }],
@@ -570,7 +579,7 @@ impl Account {
 
     pub async fn commit(&self, writes: Vec<Value>) -> Result<(), String> {
         for chunk in writes.chunks(400) {
-            let url = format!("https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents:commit");
+            let url = format!("{}:commit", documents_url());
             self.post(&url, json!({ "writes": chunk })).await?;
         }
         Ok(())
@@ -608,9 +617,7 @@ impl Account {
     /// Einträge anderer Geräte aus `users/{uid}/{collection}`, deren Serverzeit `field` nach
     /// `since` (ms) liegt (ohne `dev` und `field`)
     pub async fn fetch_recent(&self, uid: &str, collection: &str, field: &str, since: u64, device: &str) -> Result<Vec<Value>, String> {
-        let url = format!(
-            "https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents/users/{uid}:runQuery"
-        );
+        let url = format!("{}/users/{uid}:runQuery", documents_url());
         let seconds = since / 1000;
         let body = json!({
             "structuredQuery": {
