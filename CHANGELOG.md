@@ -3,6 +3,8 @@
 Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen wird daraus der Abschnitt der neuen Version; dessen Text zeigt Wavely im Update-Hinweis an.
 
 ## Unveröffentlicht
+
+## 1.3.0-test.3 – 2027-01-01
 - Neue Songs in einer Playlist, die gerade läuft, kommen auch in die Warteschlange
 
 ## 1.3.0-test.2 – 2027-01-01
