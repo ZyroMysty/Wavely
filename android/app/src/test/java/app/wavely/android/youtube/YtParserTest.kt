@@ -53,7 +53,6 @@ class YtParserTest {
         assertTrue(YtParser.signedOut(answer("0")))
         assertFalse(YtParser.signedOut(answer("1")))
         assertFalse(YtParser.signedOut(json("{}")))
-        assertEquals("set1", YtParser.entryId(json("""{"a":[1,{"b":${song()}}]}"""), "v1"))
-        assertNull(YtParser.entryId(song(), "v2"))
+        assertEquals(listOf(YtParser.Entry("v1", "set1")), YtParser.entries(json("""{"a":[1,{"b":${song()}}]}""")))
     }
 }

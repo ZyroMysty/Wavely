@@ -392,7 +392,7 @@ impl App {
                     return;
                 }
             }
-            let fingerprint = format!("{:?}", data.rows);
+            let fingerprint = data.fingerprint();
             if shown.as_ref() != Some(&fingerprint) {
                 app.set_page(data.clone(), back, false);
             }
@@ -413,6 +413,7 @@ impl App {
         *self.page.lock().unwrap() = data.clone();
         let key = self.page_key();
         let app = self.clone();
+        self.update_remote_order();
         self.ui(move |ui| {
             let page = ui.global::<Page>();
             // Weich einblenden: neue Seite oder fertig geladen (nicht bei kleinen Aktualisierungen)
@@ -439,7 +440,9 @@ impl App {
                     scroll.pending = scroll.saved.get(&key).copied().filter(|y| *y < 0.0);
                     page.set_scroll_y(0.0);
                 }
-                if loading { None } else { scroll.pending.take() }
+                // Dieselbe Seite: Auch beim Neuaufbau (z. B. Song verschoben) rutscht die Position sonst weg
+                let now = page.get_scroll_y();
+                if loading { None } else { scroll.pending.take().or((now < 0.0).then_some(now)) }
             };
             pages::show(&app, ui, &data);
             if let Some(y) = restore {
@@ -487,15 +490,14 @@ impl App {
         stacks.get(&view).and_then(|s| s.last().cloned()).unwrap_or_else(|| root_of(&view))
     }
 
-    /// Kennung der angezeigten Seite für die Scrollposition
-    /// Song aus der gemerkten Seite nehmen und sie zeigen, falls sie noch offen ist. Ohne neues
-    /// Laden: YouTube liefert kurz nach einer Änderung manchmal noch den alten Stand.
-    pub fn drop_from_page(self: &Arc<Self>, key: &str, id: &str) {
+    /// Gemerkte Seite ändern und zeigen, falls sie noch offen ist. Ohne neues Laden: YouTube
+    /// liefert kurz nach einer Änderung manchmal noch den alten Stand.
+    pub fn change_page(self: &Arc<Self>, key: &str, change: impl FnOnce(&mut pages::PageData)) {
         let data = {
             let mut cache = self.page_cache.lock().unwrap();
             cache.get_mut(key).map(|(data, fingerprint)| {
-                data.remove_track(id);
-                *fingerprint = format!("{:?}", data.rows);
+                change(data);
+                *fingerprint = data.fingerprint();
                 data.clone()
             })
         };
@@ -504,7 +506,7 @@ impl App {
         }
         match data {
             Some(data) => {
-                // Ein noch laufendes Laden darf den Song nicht zurückbringen
+                // Ein noch laufendes Laden darf den alten Stand nicht zurückbringen
                 self.page_token.fetch_add(1, Ordering::SeqCst);
                 let view = self.current_view();
                 let back = self.stacks.lock().unwrap().get(&view).is_some_and(|s| s.len() > 1);
@@ -514,6 +516,7 @@ impl App {
         }
     }
 
+    /// Kennung der angezeigten Seite für die Scrollposition
     pub(crate) fn page_key(&self) -> String {
         let view = self.current_view();
         let (page, depth) = {

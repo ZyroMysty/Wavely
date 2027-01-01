@@ -836,52 +836,99 @@ pub async fn ytm_add_to_playlist(
     }
 }
 
+/// Eine Änderung nach der anderen, damit die nächste schon die neue Reihenfolge vorfindet
+static EDIT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Song aus einer eigenen Playlist entfernen. YouTube verlangt dafür die Kennung des Eintrags
 /// (nicht nur die des Videos); sie steht nur in der Playlist selbst.
 pub async fn ytm_remove_from_playlist(ytm: &Ytm, playlist_id: &str, video_id: &str) -> Result<(), String> {
-    let playlist_id = playlist_id.strip_prefix("VL").unwrap_or(playlist_id);
+    let _turn = EDIT_LOCK.lock().await;
     let query = ytm.rp.query().authenticated();
-    let entry = playlist_entry(&query, playlist_id, video_id)
-        .await?
-        .ok_or("Der Song wurde in der YouTube-Playlist nicht gefunden")?;
-    let response = yt_request(
-        ytm,
-        "browse/edit_playlist",
-        serde_json::json!({
-            "playlistId": playlist_id,
-            "actions": [{ "action": "ACTION_REMOVE_VIDEO", "setVideoId": entry, "removedVideoId": video_id }],
-        }),
-    )
-    .await?;
+    let entries = playlist_entries(&query, playlist_id, |list| list.iter().any(|e| e.video == video_id)).await?;
+    let entry = entries.iter().find(|e| e.video == video_id).ok_or("Der Song wurde in der YouTube-Playlist nicht gefunden")?;
+    let action = serde_json::json!({ "action": "ACTION_REMOVE_VIDEO", "setVideoId": entry.id, "removedVideoId": video_id });
+    edit_playlist(ytm, playlist_id, action, "das Entfernen").await
+}
+
+/// Song einer eigenen Playlist verschieben. `videos`: angezeigte Songs vor der Änderung,
+/// `from` → `to`: alte und neue Stelle darin.
+pub async fn ytm_move_in_playlist(ytm: &Ytm, playlist_id: &str, videos: &[String], from: usize, to: usize) -> Result<(), String> {
+    let _turn = EDIT_LOCK.lock().await;
+    let query = ytm.rp.query().authenticated();
+    // Ganz ans Ende: dafür muss auch das Ende der Playlist geladen sein
+    let last = to + 1 >= videos.len();
+    let entries = playlist_entries(&query, playlist_id, |list| !last && move_target(list, videos, from, to).is_some()).await?;
+    let (entry, before) = move_target(&entries, videos, from, to).ok_or("Der Song wurde in der YouTube-Playlist nicht gefunden")?;
+    let mut action = serde_json::json!({ "action": "ACTION_MOVE_VIDEO_BEFORE", "setVideoId": entry });
+    // Ohne Nachfolger kommt der Song ans Ende
+    if let Some(before) = before {
+        action["movedSetVideoIdSuccessor"] = before.into();
+    }
+    edit_playlist(ytm, playlist_id, action, "das Verschieben").await
+}
+
+async fn edit_playlist(ytm: &Ytm, playlist_id: &str, action: serde_json::Value, what: &str) -> Result<(), String> {
+    let playlist_id = playlist_id.strip_prefix("VL").unwrap_or(playlist_id);
+    let response = yt_request(ytm, "browse/edit_playlist", serde_json::json!({ "playlistId": playlist_id, "actions": [action] })).await?;
     match response["status"].as_str() {
         Some("STATUS_SUCCEEDED") => Ok(()),
-        status => Err(format!("YouTube hat das Entfernen abgelehnt ({})", status.unwrap_or("unbekannt"))),
+        status => Err(format!("YouTube hat {what} abgelehnt ({})", status.unwrap_or("unbekannt"))),
     }
 }
 
-/// Kennung des ersten Eintrags mit diesem Video; blättert durch lange Playlists
-async fn playlist_entry(
+/// Eintrag einer YouTube-Playlist
+#[derive(Debug, PartialEq)]
+struct Entry {
+    video: String,
+    /// Kennung des Eintrags (`setVideoId`)
+    id: String,
+}
+
+/// Kennung des Songs `from` und die des Eintrags, vor den er soll (`None`: ans Ende).
+/// Gesucht wird über die Videos statt über die Stelle: Wavely zeigt nicht verfügbare Einträge nicht an.
+fn move_target(entries: &[Entry], videos: &[String], from: usize, to: usize) -> Option<(String, Option<String>)> {
+    // Steht ein Video mehrmals drin, zählt das wievielte es ist
+    let position = |at: usize| {
+        let video = videos.get(at)?;
+        let nth = videos[..at].iter().filter(|v| *v == video).count();
+        entries.iter().enumerate().filter(|(_, e)| e.video == *video).nth(nth).map(|(i, _)| i)
+    };
+    let moved = &entries[position(from)?].id;
+    let next = if to + 1 < videos.len() {
+        Some(&entries[position(if to < from { to } else { to + 1 })?])
+    } else {
+        // Hinter den letzten angezeigten Song, vor nicht angezeigte Einträge
+        entries[position(videos.len() - 1)? + 1..].iter().find(|e| e.id != *moved)
+    };
+    Some((moved.clone(), next.map(|e| e.id.clone())))
+}
+
+/// Einträge einer Playlist in ihrer Reihenfolge; blättert weiter, bis `enough` zufrieden ist
+async fn playlist_entries(
     query: &rustypipe::client::RustyPipeQuery,
     playlist_id: &str,
-    video_id: &str,
-) -> Result<Option<String>, String> {
+    enough: impl Fn(&[Entry]) -> bool,
+) -> Result<Vec<Entry>, String> {
+    let playlist_id = playlist_id.strip_prefix("VL").unwrap_or(playlist_id);
     let mut body = serde_json::json!({ "browseId": format!("VL{playlist_id}") });
+    let mut entries = Vec::new();
     // 100 Songs je Seite
-    for _ in 0..MAX_TRACKS.div_ceil(100) {
+    for _ in 0..=MAX_TRACKS.div_ceil(100) {
         let raw = query.raw(rustypipe::client::ClientType::DesktopMusic, "browse", &body).await.map_err(err)?;
         let json: serde_json::Value = serde_json::from_str(&raw).map_err(err)?;
         // Erste Seite: nur die Songliste, nicht die Vorschläge darunter
         let list = find_key(&json, "musicPlaylistShelfRenderer").unwrap_or(&json);
-        if let Some(entry) = entry_id(list, video_id) {
-            return Ok(Some(entry));
+        collect_entries(list, &mut entries);
+        if enough(&entries) {
+            break;
         }
         let next = find_key(list, "continuationCommand")
             .and_then(|c| c["token"].as_str())
             .or_else(|| find_key(list, "nextContinuationData").and_then(|c| c["continuation"].as_str()));
-        let Some(token) = next else { return Ok(None) };
+        let Some(token) = next else { break };
         body = serde_json::json!({ "continuation": token });
     }
-    Ok(None)
+    Ok(entries)
 }
 
 /// Erster Wert mit diesem Schlüssel, egal wie tief
@@ -893,18 +940,18 @@ fn find_key<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serde_jso
     }
 }
 
-fn entry_id(value: &serde_json::Value, video_id: &str) -> Option<String> {
+fn collect_entries(value: &serde_json::Value, out: &mut Vec<Entry>) {
     match value {
         serde_json::Value::Object(map) => {
-            if let Some(data) = map.get("playlistItemData").filter(|d| d["videoId"] == video_id) {
-                if let Some(id) = data["playlistSetVideoId"].as_str() {
-                    return Some(id.to_string());
+            if let Some(data) = map.get("playlistItemData") {
+                if let (Some(video), Some(id)) = (data["videoId"].as_str(), data["playlistSetVideoId"].as_str()) {
+                    out.push(Entry { video: video.into(), id: id.into() });
                 }
             }
-            map.values().find_map(|v| entry_id(v, video_id))
+            map.values().for_each(|v| collect_entries(v, out));
         }
-        serde_json::Value::Array(list) => list.iter().find_map(|v| entry_id(v, video_id)),
-        _ => None,
+        serde_json::Value::Array(list) => list.iter().for_each(|v| collect_entries(v, out)),
+        _ => {}
     }
 }
 
@@ -935,9 +982,37 @@ mod playlist_entry_tests {
             { "row": { "playlistItemData": { "videoId": "b", "playlistSetVideoId": "S3" } } },
             { "more": { "continuationCommand": { "token": "T" } } },
         ] });
-        assert_eq!(entry_id(&page, "b").as_deref(), Some("S2"));
-        assert_eq!(entry_id(&page, "c"), None);
+        let mut entries = Vec::new();
+        collect_entries(&page, &mut entries);
+        assert_eq!(entries.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["S1", "S2", "S3"]);
         assert_eq!(find_key(&page, "continuationCommand").unwrap()["token"], "T");
+    }
+
+    /// Verschieben wie YouTube nachspielen und mit der angezeigten Liste vergleichen
+    #[test]
+    fn moves_like_the_shown_list() {
+        // „b“ steht zweimal drin, „x“ und „y“ zeigt Wavely nicht an
+        let all = ["a", "x", "b", "c", "b", "d", "y"];
+        let shown: Vec<String> = all.iter().filter(|v| !["x", "y"].contains(v)).map(|v| v.to_string()).collect();
+        let entries: Vec<Entry> = all.iter().enumerate().map(|(i, v)| Entry { video: v.to_string(), id: format!("S{i}") }).collect();
+        let shown_ids = ["S0", "S2", "S3", "S4", "S5"];
+        for from in 0..shown.len() {
+            for to in (0..shown.len()).filter(|t| *t != from) {
+                let (moved, before) = move_target(&entries, &shown, from, to).unwrap();
+                let mut server: Vec<String> = entries.iter().map(|e| e.id.clone()).filter(|id| *id != moved).collect();
+                let at = before.map_or(server.len(), |b| server.iter().position(|id| *id == b).unwrap());
+                server.insert(at, moved);
+                server.retain(|id| shown_ids.contains(&id.as_str()));
+                let mut expected = shown_ids.to_vec();
+                let id = expected.remove(from);
+                expected.insert(to, id);
+                assert_eq!(server, expected, "{from} → {to}");
+            }
+        }
+        // Zu kurz geladen oder nicht (mehr) da
+        assert_eq!(move_target(&entries[..3], &shown, 0, 2), None);
+        // Letzter Eintrag der Playlist: ohne Nachfolger
+        assert_eq!(move_target(&entries[..6], &shown, 0, 4), Some(("S0".into(), None)));
     }
 }
 
@@ -1339,12 +1414,14 @@ mod tests {
         let songs = &list.tracks.items;
         println!("{} Songs", songs.len());
         assert!(songs.len() > 100);
-        for song in [&songs[0], songs.last().unwrap()] {
-            let entry = rt.block_on(playlist_entry(&query, id, &song.id)).unwrap();
-            println!("{} → {entry:?}", song.id);
-            assert!(entry.is_some());
+        let entries = rt.block_on(playlist_entries(&query, id, |_| false)).unwrap();
+        // Alle angezeigten Songs stehen in derselben Reihenfolge auch in den Einträgen
+        let mut rest = entries.iter();
+        for song in songs {
+            assert!(rest.any(|e| e.video == song.id), "{} fehlt", song.id);
         }
-        assert_eq!(rt.block_on(playlist_entry(&query, id, "xxxxxxxxxxx")).unwrap(), None);
+        let first = rt.block_on(playlist_entries(&query, id, |list| list.iter().any(|e| e.video == songs[0].id))).unwrap();
+        assert!(first.len() <= 100);
     }
 
     /// Video-Version zum Song (Netz nötig): cargo test -- --ignored video_version_live

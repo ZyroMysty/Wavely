@@ -291,12 +291,39 @@ object YtParser {
         response.list("responseContext", "serviceTrackingParams").flatMap { it.list("params") }
             .any { it.str("key") == "logged_in" && it.str("value") == "0" }
 
-    /** Kennung des ersten Playlist-Eintrags mit diesem Video (zum Entfernen nötig) */
-    fun entryId(value: JsonElement?, videoId: String): String? = when (value) {
-        is JsonObject -> value.at("playlistItemData").takeIf { it.str("videoId") == videoId }.str("playlistSetVideoId")
-            ?: value.values.firstNotNullOfOrNull { entryId(it, videoId) }
-        is JsonArray -> value.firstNotNullOfOrNull { entryId(it, videoId) }
-        else -> null
+    /** Eintrag einer Playlist; [id] ist die Kennung des Eintrags (zum Entfernen und Verschieben nötig) */
+    data class Entry(val video: String, val id: String)
+
+    fun entries(value: JsonElement?): List<Entry> = when (value) {
+        is JsonObject -> {
+            val data = value.at("playlistItemData")
+            val video = data.str("videoId")
+            val id = data.str("playlistSetVideoId")
+            listOfNotNull(if (video != null && id != null) Entry(video, id) else null) + value.values.flatMap(::entries)
+        }
+        is JsonArray -> value.flatMap(::entries)
+        else -> emptyList()
+    }
+
+    /**
+     * Kennung des Songs [from] und die des Eintrags, vor den er soll (`null`: ans Ende). [videos] sind die
+     * angezeigten Songs vor der Änderung. Gesucht wird über die Videos statt über die Stelle: Nicht
+     * verfügbare Einträge zeigt Wavely nicht an.
+     */
+    fun moveTarget(entries: List<Entry>, videos: List<String>, from: Int, to: Int): Pair<String, String?>? {
+        // Steht ein Video mehrmals drin, zählt das wievielte es ist
+        fun position(at: Int): Int? {
+            val nth = videos.take(at).count { it == videos[at] }
+            return entries.indices.filter { entries[it].video == videos[at] }.getOrNull(nth)
+        }
+        val moved = entries[position(from) ?: return null].id
+        val next = if (to < videos.lastIndex) {
+            entries[position(if (to < from) to else to + 1) ?: return null]
+        } else {
+            // Hinter den letzten angezeigten Song, vor nicht angezeigte Einträge
+            entries.drop((position(videos.lastIndex) ?: return null) + 1).firstOrNull { it.id != moved }
+        }
+        return moved to next?.id
     }
 
     private const val SEPARATOR = " • "

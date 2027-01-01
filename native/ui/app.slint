@@ -682,7 +682,7 @@ component YouTubeView inherits Rectangle {
         }
         PageView {
             vertical-stretch: 1;
-            reorder: Nav.view == "playlist" && Page.custom-order;
+            reorder: Page.custom-order && (Nav.view == "playlist" || Page.remote-order);
             local-drop: Nav.view == "local";
         }
     }
@@ -705,7 +705,7 @@ component GenericView inherits Rectangle {
         }
         PageView {
             vertical-stretch: 1;
-            reorder: Nav.view == "playlist" && Page.custom-order;
+            reorder: Page.custom-order && (Nav.view == "playlist" || Page.remote-order);
             local-drop: Nav.view == "local";
         }
     }

@@ -12,9 +12,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -27,6 +31,7 @@ import app.wavely.android.core.TrackAction
 import app.wavely.android.core.model.Track
 import app.wavely.android.core.ui.Cover
 import app.wavely.android.core.ui.Icons
+import app.wavely.android.core.ui.Load
 import app.wavely.android.core.ui.LoadContent
 import app.wavely.android.core.ui.LoadModel
 import app.wavely.android.core.ui.Notice
@@ -40,6 +45,10 @@ import app.wavely.android.core.ui.listPadding
 import app.wavely.android.core.ui.rememberLoad
 import app.wavely.android.feature.offline.OfflineCollection
 import app.wavely.android.feature.offline.OfflineRow
+import app.wavely.android.feature.playlists.Reorder
+import app.wavely.android.feature.playlists.SortButton
+import app.wavely.android.feature.playlists.SortMode
+import app.wavely.android.feature.playlists.sortedFor
 import app.wavely.android.navigation.Nav
 import app.wavely.android.player.PlayContext
 import app.wavely.android.youtube.LIKED_ID
@@ -48,32 +57,77 @@ import app.wavely.android.youtube.YtCollectionDetail
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+/** Zeile mit eigenem Schlüssel, auch wenn ein Song mehrmals vorkommt */
+private class Row(val key: String, val track: Track)
+
+private fun rowsOf(tracks: List<Track>): List<Row> {
+    val seen = HashMap<String, Int>()
+    return tracks.map { t -> Row("${t.id}#${seen.merge(t.id, 1, Int::plus)}", t) }
+}
+
 /** Album oder Playlist */
 @Composable
 fun CollectionScreen(graph: AppGraph, nav: Nav, kind: String, id: String) {
     val model = rememberLoad("$kind:$id") { graph.youtube.collection(kind, id) }
     val player by graph.player.state.collectAsStateWithLifecycle()
+    val settings by graph.settings.state.collectAsStateWithLifecycle()
+    val album = kind == "album"
     Column(Modifier.fillMaxSize()) {
-        TopBar(if (kind == "album") "Album" else "Playlist", nav::back)
+        TopBar(if (album) "Album" else "Playlist", nav::back)
         LoadContent(model) { detail ->
-            val tracks = detail.tracks
-            val from = PlayContext("$kind/$id", detail.info.title, if (kind == "album") "Album" else "Playlist", detail.info.artworkUrl)
-            LazyColumn(contentPadding = listPadding) {
+            val own = detail.info.editable && id != LIKED_ID
+            val sort = if (album) SortMode() else SortMode.parse(settings.listSort["youtube:$id"])
+            val rows = remember(detail.tracks, sort) { rowsOf(detail.tracks).sortedFor(sort, Row::track) { 0 } }
+            val byKey = remember(rows) { rows.associateBy { it.key } }
+            val tracks = remember(rows) { rows.map { it.track } }
+            val list = rememberLazyListState()
+            // Scheitert das Ändern sofort, sieht die Oberfläche die neue Liste nie: Reihenfolge dann neu aufbauen
+            var refused by remember { mutableIntStateOf(0) }
+            val reorder = remember(rows, refused) { Reorder(list, rows.map { it.key }) { key, after -> move(graph, model, id, key, after) { refused++ } } }
+            reorder.EdgeScroll()
+            val movable = own && sort.field == null && rows.size > 1
+            val from = PlayContext("$kind/$id", detail.info.title, if (album) "Album" else "Playlist", detail.info.artworkUrl)
+            LazyColumn(state = list, contentPadding = listPadding) {
                 item { CollectionHeader(detail.info, tracks, { graph.player.playList(tracks, from = from) }, { graph.player.playShuffled(tracks, from) }) }
                 if (tracks.isNotEmpty()) item { OfflineRow(graph, OfflineCollection(id, kind, detail.info.title, detail.info.subtitle, detail.info.artworkUrl), tracks) }
                 if (tracks.isEmpty()) item { Notice(Icons.Music, "Noch keine Songs", null) }
-                itemsIndexed(tracks) { i, track ->
+                if (!album && tracks.size > 1) item { SortButton(graph, "youtube:$id", sort, own) }
+                itemsIndexed(reorder.order, key = { _, key -> key }) { i, key ->
+                    val row = byKey[key] ?: return@itemsIndexed
                     TrackRow(
-                        track,
-                        onClick = { graph.player.playList(tracks, i, from) },
+                        row.track,
+                        onClick = { graph.player.playList(tracks, rows.indexOf(row), from) },
                         onMenu = {
-                            nav.showMenu(track, if (detail.info.editable && id != LIKED_ID) listOf(TrackAction("Aus dieser Playlist entfernen", Icons.Trash) { remove(graph, model, id, track) }) else emptyList())
+                            nav.showMenu(row.track, if (own) listOf(TrackAction("Aus dieser Playlist entfernen", Icons.Trash) { remove(graph, model, id, row.track) }) else emptyList())
                         },
-                        playing = player.track?.sameAs(track) == true,
-                        number = if (kind == "album") i + 1 else null,
-                    )
+                        modifier = reorder.modifier(this, key, movable),
+                        playing = player.track?.sameAs(row.track) == true,
+                        number = if (album) i + 1 else null,
+                    ) { if (movable) reorder.Handle(key) }
                 }
             }
+        }
+    }
+}
+
+/** Zeile [key] hinter [after] (`null`: ganz nach oben): sofort zeigen; klappt es bei YouTube nicht, zurück */
+private fun move(graph: AppGraph, model: LoadModel<YtCollectionDetail>, playlist: String, key: String, after: String?, onRefused: () -> Unit) {
+    val old = (model.state.value as? Load.Ready)?.value?.tracks ?: return
+    val keys = rowsOf(old).map { it.key }
+    val from = keys.indexOf(key)
+    val to = (keys - key).indexOf(after) + 1
+    if (from < 0 || from == to) return
+    val new = old.toMutableList().apply { add(to, removeAt(from)) }
+    model.update { it.copy(tracks = new) }
+    graph.scope.launch {
+        try {
+            graph.youtube.moveInPlaylist(playlist, old.map { it.id }, from, to)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            model.update { if (it.tracks == new) it.copy(tracks = old) else it }
+            onRefused()
+            graph.messages.problem("Die Reihenfolge ließ sich nicht ändern", e)
         }
     }
 }

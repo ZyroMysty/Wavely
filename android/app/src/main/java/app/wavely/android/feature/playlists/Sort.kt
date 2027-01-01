@@ -54,6 +54,7 @@ fun <T> List<T>.sortedFor(mode: SortMode, track: (T) -> Track, added: (T) -> Lon
         SortField.ARTIST -> sortedWith(text { t -> t.artist?.ifBlank { null } ?: t.artists.firstOrNull()?.name }.then(byTitle))
         SortField.ALBUM -> sortedWith(text { it.album }.then(byTitle))
         SortField.DURATION -> sortedWith(by { x -> (track(x).duration * 1000).toLong().takeIf { it > 0 } })
-        SortField.ADDED -> sortedWith(by { x -> added(x).takeIf { it > 0 } })
+        // Zeitpunkte unbekannt (YouTube): Reihenfolge der Playlist gilt als Reihenfolge des Hinzufügens
+        SortField.ADDED -> if (none { added(it) > 0 }) { if (mode.desc) reversed() else this } else sortedWith(by { x -> added(x).takeIf { it > 0 } })
     }
 }

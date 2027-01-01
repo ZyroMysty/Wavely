@@ -761,6 +761,7 @@ impl App {
             if let Ok(library) = ytm::ytm_library(&app.ytm).await {
                 *app.yt_playlists.lock().unwrap() =
                     library.playlists.into_iter().filter(|p| p.editable).map(|p| (p.id, p.title)).collect();
+                app.update_remote_order();
             }
             let liked = ytm::ytm_liked_tracks(&app.ytm).await;
             let account = ytm::ytm_account(&app.ytm).await.ok();

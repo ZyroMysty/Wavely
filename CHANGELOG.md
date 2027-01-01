@@ -5,6 +5,7 @@ Neue Punkte kommen zuerst unter „Unveröffentlicht“. Beim Veröffentlichen w
 ## Unveröffentlicht
 - Einstellungen und Wochen-Challenges sind mit Wavely-Konto auf allen Geräten gleich
 - Auf einem anderen Gerät gehört? Wavely fragt, ob du dort weiterhören willst, wo du aufgehört hast
+- Eigene YouTube-Playlists per Ziehen umsortieren
 
 ## 1.2.2 – 2026-12-30
 - Songs starten schneller, vor allem beim Weiterschalten

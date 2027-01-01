@@ -114,7 +114,10 @@ impl App {
             let (a, b) = tokio::join!(youtube, spotify);
             if a || b {
                 let app = app.clone();
-                let _ = slint::invoke_from_event_loop(move || app.update_playlist_menu());
+                let _ = slint::invoke_from_event_loop(move || {
+                    app.update_playlist_menu();
+                    app.update_remote_order();
+                });
             }
         });
     }
@@ -185,10 +188,48 @@ impl App {
             match app.with_yt_login(|| ytm::ytm_remove_from_playlist(&app.ytm, &pid, &track.id)).await {
                 Ok(()) => {
                     app.toast(&format!("Aus „{title}“ entfernt"), false);
-                    let _ = slint::invoke_from_event_loop(move || app.drop_from_page(&key, &track.id));
+                    let _ = slint::invoke_from_event_loop(move || app.change_page(&key, |page| page.remove_track(&track.id)));
                 }
                 Err(e) => app.toast_problem("playlist", &format!("Der Song konnte nicht aus „{title}“ entfernt werden"), &e),
             }
+        });
+    }
+
+    /// Eigene YouTube-Playlist offen: Songs lassen sich darin per Ziehen umordnen
+    pub fn update_remote_order(self: &Arc<Self>) {
+        let on = self.own_youtube_playlist().is_some();
+        self.ui(move |ui| {
+            use slint::ComponentHandle;
+            ui.global::<crate::Page>().set_remote_order(on);
+        });
+    }
+
+    /// Song der offenen YouTube-Playlist an die Lücke `gap` ziehen: gleich zeigen, dann bei YouTube ändern
+    pub fn youtube_playlist_move(self: &Arc<Self>, pid: String, from: usize, gap: usize) {
+        let old = self.page.lock().unwrap().tracks.clone();
+        let to = if gap > from { gap - 1 } else { gap };
+        if from >= old.len() || to >= old.len() || to == from {
+            return;
+        }
+        let ids = |tracks: &[Track]| tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        let mut new = old.clone();
+        let track = new.remove(from);
+        new.insert(to, track);
+        let (before, after) = (ids(&old), ids(&new));
+        let title = name_of(&self.yt_playlists.lock().unwrap(), &pid);
+        let key = self.page_key();
+        self.change_page(&key, |page| page.tracks = new);
+        let app = self.clone();
+        self.rt.spawn(async move {
+            let Err(e) = app.with_yt_login(|| ytm::ytm_move_in_playlist(&app.ytm, &pid, &before, from, to)).await else { return };
+            app.toast_problem("playlist", &format!("Die Reihenfolge von „{title}“ konnte nicht geändert werden"), &e);
+            let _ = slint::invoke_from_event_loop(move || {
+                app.change_page(&key, |page| {
+                    if ids(&page.tracks) == after {
+                        page.tracks = old;
+                    }
+                });
+            });
         });
     }
 

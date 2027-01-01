@@ -27,9 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.wavely.android.AppGraph
@@ -121,28 +118,18 @@ fun PlaylistScreen(graph: AppGraph, nav: Nav, id: String) {
             if (shown.isEmpty()) item(key = "empty") { Notice(Icons.Music, "Noch leer", "Füge Songs über ⋮ → „Zu Playlist hinzufügen“ hinzu.") }
             if (shown.size > 1) {
                 item(key = "sort") {
-                    SortButton(sort) { mode ->
-                        graph.settings.update { s -> s.copy(listSort = if (mode.field == null) s.listSort - "wavely:$id" else s.listSort + ("wavely:$id" to mode.setting)) }
-                    }
+                    SortButton(graph, "wavely:$id", sort)
                 }
             }
             items(reorder.order, key = { it }) { key ->
                 val item = byId[key] ?: return@items
-                val at = reorder.order.indexOf(key)
                 TrackRow(
                     item.track,
                     onClick = { graph.player.playList(tracks, shown.indexOf(item), from) },
                     onMenu = {
                         nav.showMenu(item.track, if (all.canRemove(playlist, item)) listOf(TrackAction("Aus dieser Playlist entfernen", Icons.Trash) { remove(graph, playlist, item) }) else emptyList())
                     },
-                    modifier = reorder.modifier(this, key).then(
-                        if (!movable) Modifier else Modifier.semantics {
-                            customActions = listOfNotNull(
-                                CustomAccessibilityAction("Nach oben") { store.move(id, key, reorder.order.getOrNull(at - 2)) }.takeIf { at > 0 },
-                                CustomAccessibilityAction("Nach unten") { store.move(id, key, reorder.order[at + 1]) }.takeIf { at < reorder.order.lastIndex },
-                            )
-                        },
-                    ),
+                    modifier = reorder.modifier(this, key, movable),
                     playing = player.track?.sameAs(item.track) == true,
                     note = addedByText(item, me),
                 ) {
@@ -189,10 +176,16 @@ fun Menu(entries: List<MenuEntry>) {
     }
 }
 
-/** Knopf mit der gewählten Sortierung; das Menü bleibt offen, damit sich danach die Richtung wählen lässt */
+/**
+ * Knopf mit der gewählten Sortierung der Liste [list] (Schlüssel in `listSort`); das Menü bleibt offen,
+ * damit sich danach die Richtung wählen lässt. [own]: Die Songs lassen sich selbst anordnen.
+ */
 @Composable
-private fun SortButton(mode: SortMode, set: (SortMode) -> Unit) {
+fun SortButton(graph: AppGraph, list: String, mode: SortMode, own: Boolean = true) {
     var open by remember { mutableStateOf(false) }
+    fun set(next: SortMode) = graph.settings.update { s ->
+        s.copy(listSort = if (next.field == null) s.listSort - list else s.listSort + (list to next.setting))
+    }
     @Composable
     fun Choice(label: String, on: Boolean, next: SortMode) =
         DropdownMenuItem({ Text(label) }, { set(next) }, trailingIcon = { if (on) Icon(Icons.Check, "Ausgewählt", tint = colors.accent) })
@@ -204,7 +197,7 @@ private fun SortButton(mode: SortMode, set: (SortMode) -> Unit) {
                 Text(mode.label, color = colors.text)
             }
             DropdownMenu(open, { open = false }, containerColor = colors.surface2) {
-                Choice("Eigene Reihenfolge", mode.field == null, SortMode())
+                Choice(if (own) "Eigene Reihenfolge" else "Standard", mode.field == null, SortMode())
                 HorizontalDivider(color = colors.border)
                 SortField.entries.forEach { f -> Choice(f.label, mode.field == f, mode.pick(f)) }
                 mode.field?.let { f ->

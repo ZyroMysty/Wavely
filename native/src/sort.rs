@@ -273,7 +273,7 @@ impl App {
         let check = |on: bool| if on { icon::CHECK } else { "" };
         let mut items = vec![crate::MenuItem {
             id: "sort:none".into(),
-            label: if info.own { "Eigene Reihenfolge" } else { "Standard" }.into(),
+            label: if info.own || self.own_youtube_playlist().is_some() { "Eigene Reihenfolge" } else { "Standard" }.into(),
             icon: check(mode.field.is_none()).into(),
             separator: false,
             chevron: false,

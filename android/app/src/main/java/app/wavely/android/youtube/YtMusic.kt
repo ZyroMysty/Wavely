@@ -14,7 +14,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -61,7 +63,13 @@ class YtMusic(
 
     // --- Seiten ------------------------------------------------------------
 
-    suspend fun collection(kind: String, id: String): YtCollectionDetail = if (kind == "album") album(id) else playlist(id)
+    suspend fun collection(kind: String, id: String): YtCollectionDetail = if (kind == "album") album(id) else ownPlaylist(id) ?: playlist(id)
+
+    /** Ob eine Playlist einem gehört (und sich ändern lässt), steht nur in der angemeldeten Antwort */
+    private suspend fun ownPlaylist(id: String): YtCollectionDetail? {
+        if (!loggedIn || !id.startsWith("PL")) return null
+        return optional { login.withLogin { playlistPage(id, true, MAX_TRACKS) } }
+    }
 
     suspend fun album(id: String): YtCollectionDetail {
         val page = browse(id)
@@ -345,17 +353,37 @@ class YtMusic(
 
     /** YouTube verlangt zum Entfernen die Kennung des Eintrags; sie steht nur in der Playlist selbst */
     suspend fun removeFromPlaylist(playlistId: String, videoId: String) = editPlaylist(playlistId, "das Entfernen") {
-        val entry = playlistEntry(playlistId, videoId) ?: throw WavelyException(Cause.OTHER, "Der Song wurde in der YouTube-Playlist nicht gefunden")
+        val entry = playlistEntries(playlistId) { list -> list.any { it.video == videoId } }.firstOrNull { it.video == videoId } ?: throw songMissing()
         listOf(
             action {
                 put("action", "ACTION_REMOVE_VIDEO")
-                put("setVideoId", entry)
+                put("setVideoId", entry.id)
                 put("removedVideoId", videoId)
             },
         )
     }
 
-    private suspend fun editPlaylist(playlistId: String, what: String, actions: suspend () -> List<JsonAction.() -> Unit>) {
+    /** Song verschieben; [videos]: angezeigte Songs vor der Änderung, [from] → [to]: alte und neue Stelle darin */
+    suspend fun moveInPlaylist(playlistId: String, videos: List<String>, from: Int, to: Int) = editPlaylist(playlistId, "das Verschieben") {
+        // Ganz ans Ende: dafür muss auch das Ende der Playlist geladen sein
+        val entries = playlistEntries(playlistId) { to < videos.lastIndex && YtParser.moveTarget(it, videos, from, to) != null }
+        val (entry, before) = YtParser.moveTarget(entries, videos, from, to) ?: throw songMissing()
+        listOf(
+            action {
+                put("action", "ACTION_MOVE_VIDEO_BEFORE")
+                put("setVideoId", entry)
+                // Ohne Nachfolger kommt der Song ans Ende
+                before?.let { put("movedSetVideoIdSuccessor", it) }
+            },
+        )
+    }
+
+    private fun songMissing() = WavelyException(Cause.OTHER, "Der Song wurde in der YouTube-Playlist nicht gefunden")
+
+    /** Eine Änderung nach der anderen, damit die nächste schon die neue Reihenfolge vorfindet */
+    private val editLock = Mutex()
+
+    private suspend fun editPlaylist(playlistId: String, what: String, actions: suspend () -> List<JsonAction.() -> Unit>) = editLock.withLock {
         login.withLogin {
             val list = actions()
             val response = tube.request("browse/edit_playlist", auth = true) {
@@ -366,15 +394,16 @@ class YtMusic(
         }
     }
 
-    private suspend fun playlistEntry(playlistId: String, videoId: String): String? {
+    /** Einträge in ihrer Reihenfolge; blättert weiter, bis [enough] zufrieden ist */
+    private suspend fun playlistEntries(playlistId: String, enough: (List<YtParser.Entry>) -> Boolean): List<YtParser.Entry> {
         val shelf = shelf(browse("VL" + playlistId.removePrefix("VL"), auth = true))
-        YtParser.entryId(shelf, videoId)?.let { return it }
-        var found: String? = null
+        val entries = YtParser.entries(shelf).toMutableList()
+        if (enough(entries)) return entries
         forEachMore(shelf, auth = true) { items ->
-            found = items.firstNotNullOfOrNull { YtParser.entryId(it, videoId) }
-            found == null
+            items.forEach { entries += YtParser.entries(it) }
+            !enough(entries)
         }
-        return found
+        return entries
     }
 
     // --- Hilfen --------------------------------------------------------------

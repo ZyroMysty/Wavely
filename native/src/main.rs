@@ -1863,6 +1863,12 @@ fn run_test_steps(app: Arc<App>, steps: String) {
             "toast-click" => app.toast_retry_clicked(),
             "points-demo" => points::demo(&app),
             // Playlist-Auswahl mit vielen Playlists von YouTube und Spotify
+            // YouTube-Playlist öffnen und als eigene behandeln (ohne Anmeldung; Speichern scheitert dann)
+            "own-yt" => {
+                app.yt_logged_in.store(true, std::sync::atomic::Ordering::Relaxed);
+                app.yt_playlists.lock().unwrap().push((arg.to_string(), "Test".into()));
+                app.open(nav::PageKind::Yt(youtube::YtPage::Collection { kind: "playlist".into(), id: arg.into(), title: String::new(), art: None }));
+            }
             "playlists-demo" => playlist_menu::demo(&app),
             "ytdebug" => {
                 let a = app.clone();

@@ -1,6 +1,6 @@
 //! Ziehen & Ablegen (Gegenstück zu ui/drag.slint):
 //! - Songs aus Seiten, Warteschlange und Verlauf auf Playlists, in die Warteschlange oder
-//!   (Wavely-Playlist offen) an eine Stelle der Playlist ziehen
+//!   (Wavely-Playlist offen) an eine Stelle der Playlist ziehen; in eigenen YouTube-Playlists umordnen
 //! - Dateien und Ordner aus dem Explorer in die Warteschlange, auf Playlists oder in die Lokale Musik
 //!
 //! Dateien: winit meldet `HoveredFile`/`DroppedFile`, aber keine Mausposition, solange Windows
@@ -45,11 +45,18 @@ impl App {
                 }
             }
             "page" => {
-                let Some(PageKind::Playlist(id)) = self.current_page() else { return };
                 // Sortiert angezeigt: keine Einfügestelle (die Oberfläche bietet dann auch keine an)
                 if !self.ui.upgrade().is_none_or(|ui| ui.global::<crate::Page>().get_custom_order()) {
                     return;
                 }
+                if let Some(id) = self.own_youtube_playlist() {
+                    let gap = (at >= 0).then(|| self.page_track((at / 2) as usize).map(|(_, i)| i + (at % 2) as usize)).flatten();
+                    if let ("page", Some(gap), Some((_, index))) = (source, gap, self.page_track(from)) {
+                        self.youtube_playlist_move(id, index, gap);
+                    }
+                    return;
+                }
+                let Some(PageKind::Playlist(id)) = self.current_page() else { return };
                 // Angezeigte Zeile → Eintrag der Playlist (Doppelte können zusammengefasst sein)
                 let entry = |track: &Track| {
                     self.playlists.lock().unwrap().get(&id).and_then(|p| p.items.iter().position(|i| crate::dedupe::same_entry(&i.track, track)))

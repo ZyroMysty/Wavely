@@ -346,6 +346,8 @@ export global Page {
     in property <bool> can-go-back;
     // Songs stehen in der eigenen Reihenfolge (nicht sortiert): Ziehen zum Umordnen erlaubt
     in property <bool> custom-order: true;
+    // Eigene YouTube-Playlist: nur ihre eigenen Songs lassen sich umordnen
+    in property <bool> remote-order;
     in property <bool> loading;
     in property <string> error;
     // Index des laufenden Songs unter den Songs der Seite (-1: keiner)
@@ -426,10 +428,11 @@ export component PageView inherits Rectangle {
     init => { self.born = 1; }
     animate born { duration: Theme.slow; easing: ease-out; }
     property <float> appear: min(born, max(0, min(1, 1 - (Page.transition - phase))));
-    // Ziehen auf eine Wavely-Playlist (eigene Seite): Einfügelinie zwischen den Songs
+    // Ziehen auf eine Playlist (eigene Seite): Einfügelinie zwischen den Songs
     property <bool> drop-page: Drag.active && reorder && Drag.accepts("page")
+        && (!Page.remote-order || Drag.source == "page")
         && Drag.inside(list.absolute-position.x, list.absolute-position.y, list.width, list.height);
-    // Seite ist eine Wavely-Playlist (Songs lassen sich hierher ziehen und umsortieren)
+    // Playlist in eigener Reihenfolge (Songs lassen sich umsortieren, bei Wavely auch hierher ziehen)
     in property <bool> reorder;
     changed drop-page => { Drag.hover("page", "", drop-page); }
     // Lokale Musik offen: Ordner aus dem Explorer auf die Seite ziehen
@@ -1309,6 +1312,18 @@ export component PageView inherits Rectangle {
             color: Theme.accent;
             font-size: 16px;
             font-weight: 600;
+        }
+    }
+    // Am oberen/unteren Rand automatisch weiterscrollen (nur während des Ziehens)
+    Timer {
+        interval: 30ms;
+        running: root.drop-page && (Drag.y < list.absolute-position.y + 48px || Drag.y > list.absolute-position.y + list.height - 48px);
+        triggered => {
+            if (Drag.y < list.absolute-position.y + 48px) {
+                list.content-y = min(0px, list.content-y + 16px);
+            } else {
+                list.content-y = max(min(0px, list.visible-height - list.content-height), list.content-y - 16px);
+            }
         }
     }
     // Einfügelinie (rutscht weich zur neuen Stelle)

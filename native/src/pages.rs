@@ -150,6 +150,12 @@ impl PageData {
         }
     }
 
+    /// Woran sich erkennen lässt, ob eine neu geladene Seite anders ist als die gezeigte
+    pub fn fingerprint(&self) -> String {
+        let songs: Vec<&str> = self.tracks.iter().map(|t| t.id.as_str()).collect();
+        format!("{:?}{songs:?}", self.rows)
+    }
+
     /// Ersten Song mit dieser ID herausnehmen; Nummern und Anzahl im Kopf rücken nach
     pub fn remove_track(&mut self, id: &str) {
         let Some(index) = self.tracks.iter().position(|t| t.id == id) else { return };
