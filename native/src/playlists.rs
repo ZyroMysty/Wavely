@@ -10,7 +10,10 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{player::Track, store::now_ms};
+use crate::{
+    player::{PlaylistAdd, Track},
+    store::now_ms,
+};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -203,6 +206,17 @@ pub struct Playlists {
     pub ops: Vec<SharedOp>,
     /// Davon gerade unterwegs (bis zur Antwort weiter gespeichert)
     pub sending: Vec<SharedOp>,
+    /// Neue Songs (Playlist-ID) seit dem letzten Anzeigen: Läuft die Playlist gerade, kommen sie
+    /// auch in die Warteschlange
+    pub added: Vec<(String, PlaylistAdd)>,
+}
+
+/// Was in `new` gegenüber `old` dazugekommen ist, in Reihenfolge der Playlist
+fn added_items(id: &str, old: &[Item], new: &[Item]) -> Vec<(String, PlaylistAdd)> {
+    let known: HashSet<&str> = old.iter().map(|i| i.id.as_str()).collect();
+    let end = new.iter().rposition(|i| known.contains(i.id.as_str())).map_or(0, |i| i + 1);
+    let fresh = new.iter().enumerate().filter(|(_, i)| !known.contains(i.id.as_str()));
+    fresh.map(|(n, i)| (id.to_string(), PlaylistAdd { track: i.track.clone(), prev: n.checked_sub(1).map(|p| new[p].track.clone()), last: n >= end })).collect()
 }
 
 impl Playlists {
@@ -312,6 +326,8 @@ impl Playlists {
                     item.pos = pos_between(at.checked_sub(1).map(|i| p.items[i].pos), p.items.get(at).map(|i| i.pos));
                     self.ops.push(SharedOp::Add { playlist: id.to_string(), item: item.clone() });
                 }
+                let prev = at.checked_sub(1).map(|i| p.items[i].track.clone());
+                self.added.push((id.to_string(), PlaylistAdd { track: item.track.clone(), prev, last: at == p.items.len() }));
                 p.items.insert(at, item);
                 at += 1;
                 added += 1;
@@ -405,6 +421,7 @@ impl Playlists {
         } else {
             self.ops.push(SharedOp::Rename { playlist: id.to_string(), name: p.name.clone() });
         }
+        self.added.extend(added_items(id, &p.items, &items));
         p.items = items;
         p.shared = Some(shared);
         p.updated_at = now_ms();
@@ -443,6 +460,7 @@ impl Playlists {
         if p.items == items {
             return false;
         }
+        self.added.extend(added_items(id, &p.items, &items));
         p.items = items;
         p.updated_at = now_ms();
         true
@@ -480,6 +498,7 @@ impl Playlists {
                         }
                     }
                 }
+                self.added.extend(added_items(&r.id, &self.list[i].items, &r.items));
                 self.list[i] = r;
             } else {
                 self.list.push(r);
@@ -546,6 +565,22 @@ mod tests {
         assert_eq!(p.list[0].name, "Neu");
         assert_eq!(p.deleted, [id.clone()]);
         assert!(matches!(&p.ops[..], [SharedOp::Remove { item, .. }, SharedOp::Add { .. }, SharedOp::Rename { .. }] if *item == before[1].id));
+    }
+
+    #[test]
+    fn added_songs_are_noted() {
+        let show = |list: &[(String, PlaylistAdd)]| {
+            list.iter().map(|(_, a)| format!("{}{}{}", a.prev.as_ref().map_or("", |p| p.id.as_str()), a.track.id, if a.last { "!" } else { "" })).collect::<Vec<_>>()
+        };
+        let items = |ids: &str| ids.chars().map(|c| entry(&c.to_string(), 0.0)).collect::<Vec<_>>();
+        assert_eq!(show(&added_items("p", &items("abc"), &items("axbcyz"))), ["ax", "cy!", "yz!"]);
+        assert!(added_items("p", &items("abc"), &items("cb")).is_empty());
+        let mut p = Playlists::default();
+        let id = p.create("Test", vec![track("a"), track("b")]);
+        assert!(p.added.is_empty());
+        p.insert(&id, 1, vec![track("x"), track("a")]);
+        p.add(&id, vec![track("y")]);
+        assert_eq!(show(&p.added), ["ax", "by!"]);
     }
 
     #[test]

@@ -22,6 +22,7 @@ import app.wavely.android.core.ui.SectionTitle
 import app.wavely.android.core.ui.Tile
 import app.wavely.android.core.ui.colors
 import app.wavely.android.navigation.Nav
+import app.wavely.android.player.PlaylistAdd
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -47,9 +48,27 @@ object PlaylistsFeature : Feature {
         graph.scope.launch {
             graph.account.session.map { s -> s?.let { Member(it.uid, it.name) } }.distinctUntilChanged().collect { me -> store.apply { it.signedIn(me) } }
         }
+        // Neue Songs der Playlist, die gerade läuft (von hier, von Freunden oder anderen Geräten)
+        graph.scope.launch {
+            var before = store.value
+            store.state.collect { after ->
+                val key = graph.player.state.value.from?.key.orEmpty()
+                val id = key.removePrefix("wavely/")
+                val (old, new) = before[id] to after[id]
+                before = after
+                if (id != key && old != null && new != null) graph.player.follow(key, addedItems(old.items, new.items))
+            }
+        }
         val sync = PlaylistSync(store, graph.account.firestore)
         whileOnline(graph, 5 * 60_000, "Playlists abgleichen", store.edits) { uid -> sync.sync(uid) }
     }
+}
+
+/** Was in [new] gegenüber [old] dazugekommen ist, in Reihenfolge der Playlist */
+fun addedItems(old: List<Item>, new: List<Item>): List<PlaylistAdd> {
+    val known = old.mapTo(HashSet()) { it.id }
+    val end = new.indexOfLast { it.id in known } + 1
+    return new.withIndex().filter { it.value.id !in known }.map { (i, item) -> PlaylistAdd(item.track, new.getOrNull(i - 1)?.track, i >= end) }
 }
 
 /**

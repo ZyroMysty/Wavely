@@ -26,6 +26,7 @@ import app.wavely.android.core.store.JsonFiles
 import app.wavely.android.core.store.SettingsStore
 import app.wavely.android.core.ui.coverUrl
 import java.util.Collections
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +59,8 @@ data class PlayerState(
     val errorRetry: Boolean = false,
     /** Woher die Warteschlange stammt (`null` = einzelne Songs, Suche, Verlauf) */
     val from: PlayContext? = null,
+    /** So oft kamen seit dem Start Songs aus der Liste nach (siehe [PlayerController.follow]) */
+    val followed: Int = 0,
 ) {
     val track: Track? get() = queue.current
 }
@@ -258,6 +261,15 @@ class PlayerController(
 
     /** Nach einem Neustart: Die wiederhergestellte Warteschlange gehört zu dieser Liste */
     fun restoreContext(from: PlayContext) = _state.update { it.copy(from = from) }
+
+    /** In die Liste [key] kamen Songs dazu: Wird sie gerade gespielt, kommen sie auch in die Warteschlange */
+    fun follow(key: String, added: List<PlaylistAdd>) {
+        if (_state.value.from?.key != key || mirrored || followsOther) return
+        val next = added.fold(queue) { q, a -> q.follow(a) { Random.nextInt(it) } }
+        if (next == queue) return
+        setQueue(next)
+        _state.update { it.copy(followed = it.followed + 1) }
+    }
 
     fun toggle() = if (_state.value.playing) pause() else play()
 

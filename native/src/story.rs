@@ -65,7 +65,7 @@ pub struct StoryState {
     /// Gilt für nachgeladene Cover (alte Story: verwerfen)
     generation: AtomicU64,
     /// Story-Musik läuft: nicht in Statistik, Verlauf und Last.fm
-    music_active: AtomicBool,
+    pub music_active: AtomicBool,
 }
 
 /// Folien in Reihenfolge; weggelassen wird, wofür es keine Daten gibt.

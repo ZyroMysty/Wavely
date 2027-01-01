@@ -59,6 +59,7 @@ class Recents(private val files: JsonFiles, private val scope: CoroutineScope, p
 
     /** Zuletzt eingetragener Start */
     private var entered: PlayContext? = null
+    private var followed = 0
     private var savedAt = 0L
     private val lock = Mutex()
 
@@ -73,7 +74,7 @@ class Recents(private val files: JsonFiles, private val scope: CoroutineScope, p
         }
         scope.launch {
             // Neue Liste, Songwechsel, Pause: sofort merken
-            player.state.distinctUntilChanged { a, b -> a.from === b.from && a.playing == b.playing && a.track?.key == b.track?.key }.collect(::update)
+            player.state.distinctUntilChanged { a, b -> a.from === b.from && a.playing == b.playing && a.track?.key == b.track?.key && a.followed == b.followed }.collect(::update)
         }
         scope.launch {
             player.events.filterIsInstance<PlayerEvent.Progress>().collect {
@@ -90,10 +91,14 @@ class Recents(private val files: JsonFiles, private val scope: CoroutineScope, p
         val list = _lists.value
         val next = if (from !== entered) {
             entered = from
+            followed = state.followed
             listOf(RecentList.of(from, state.queue.tracks, state.queue.index, position, now)) + list.filter { it.key != from.key }
         } else {
             val old = list.firstOrNull { it.key == from.key } ?: return
-            val new = old.at(track, position, now)
+            // Neue Songs in der Playlist gehören auch hierher
+            val grown = if (state.followed != followed) RecentList.of(from, state.queue.tracks, state.queue.index, position, now) else old
+            followed = state.followed
+            val new = grown.at(track, position, now)
             if (new.copy(playedAt = old.playedAt) == old) return
             list.map { if (it === old) new else it }
         }

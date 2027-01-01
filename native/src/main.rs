@@ -1870,6 +1870,19 @@ fn run_test_steps(app: Arc<App>, steps: String) {
                 app.open(nav::PageKind::Yt(youtube::YtPage::Collection { kind: "playlist".into(), id: arg.into(), title: String::new(), art: None }));
             }
             "playlists-demo" => playlist_menu::demo(&app),
+            "playlist" => app.open(nav::PageKind::Playlist(arg.to_string())),
+            // add-to=Playlist,Video: YouTube-Song in eine Wavely-Playlist; remote-added: als wäre er bei YouTube/Spotify hinzugefügt
+            "add-to" | "remote-added" => {
+                if let Some((id, video)) = arg.split_once(',') {
+                    let track = Track { source: "youtube".into(), id: video.into(), title: format!("Test {video}"), ..Default::default() };
+                    if name == "add-to" { app.playlist_add(id, vec![track]) } else { app.remote_added(id.into(), track) }
+                }
+            }
+            "queue-list" => {
+                let s = app.state.lock().unwrap();
+                let titles: Vec<&str> = s.queue.iter().map(|t| t.title.as_str()).collect();
+                eprintln!("[test] Warteschlange, läuft {:?}, Vorschläge ab {:?}: {titles:?}", s.index, s.auto_from);
+            }
             "ytdebug" => {
                 let a = app.clone();
                 app.rt.spawn(async move {

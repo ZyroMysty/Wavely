@@ -1,6 +1,9 @@
 //! Eigene Wavely-Seiten: Startseite und Wavely-Playlists (wie HomeView.svelte, PlaylistView.svelte).
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{atomic::Ordering, Arc},
+};
 
 use slint::{ComponentHandle, ModelRc, VecModel};
 
@@ -8,7 +11,7 @@ use crate::{
     icon,
     nav::PageKind,
     pages::{CardData, PageData, Target},
-    player::Track,
+    player::{PlaylistAdd, Track},
     services::ytm,
     App, Dialog, Nav, NavItem,
 };
@@ -341,16 +344,40 @@ impl App {
 
     /// Playlists in der Seitenleiste anzeigen und speichern (ohne Hochladen)
     pub fn playlists_changed_local(self: &Arc<Self>) {
-        let (items, counts): (Vec<NavItem>, Vec<i32>) = {
-            let playlists = self.playlists.lock().unwrap();
+        let ((items, counts), added): ((Vec<NavItem>, Vec<i32>), _) = {
+            let mut playlists = self.playlists.lock().unwrap();
             playlists.save(&self.store);
-            nav_items(&playlists)
+            (nav_items(&playlists), std::mem::take(&mut playlists.added))
         };
+        self.queue_follow(|page| {
+            let PageKind::Playlist(id) = page else { return Vec::new() };
+            added.iter().filter(|(p, _)| p == id).map(|(_, a)| a.clone()).collect()
+        });
         self.ui(move |ui| {
             let nav = ui.global::<Nav>();
             nav.set_playlists(ModelRc::from(std::rc::Rc::new(VecModel::from(items))));
             nav.set_playlist_counts(ModelRc::from(std::rc::Rc::new(VecModel::from(counts))));
         });
+    }
+
+    /// Neue Songs der Playlist, aus der gerade gespielt wird, in die Warteschlange einreihen.
+    /// `added` liefert sie zur laufenden Seite.
+    pub fn queue_follow(self: &Arc<Self>, added: impl FnOnce(&PageKind) -> Vec<PlaylistAdd>) {
+        // Im Raum als Mitglied und in der Rückblick-Story steht hier eine andere Warteschlange
+        if self.together_member().is_some() || self.story.music_active.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(page) = self.home.context.lock().unwrap().as_deref().and_then(PageKind::from_key) else { return };
+        let added = added(&page);
+        let changed = {
+            let mut s = self.state.lock().unwrap();
+            added.iter().filter(|a| s.follow(a, |n| rand::random_range(0..n))).count() > 0
+        };
+        if changed {
+            self.recent_follow();
+            self.sync_queue();
+            self.sync_player();
+        }
     }
 
     pub fn playlist_create(self: &Arc<Self>, name: &str, tracks: Vec<Track>) -> String {

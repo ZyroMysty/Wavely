@@ -13,6 +13,9 @@ enum class Repeat {
     val next get() = entries[(ordinal + 1) % entries.size]
 }
 
+/** Neuer Song in einer Playlist; [prev] = Song davor, [last] = ganz hinten angehängt */
+class PlaylistAdd(val track: Track, val prev: Track?, val last: Boolean)
+
 /**
  * Warteschlange ohne Android-Abhängigkeit (wie `State` in `native/src/player.rs`). Unveränderlich:
  * jede Aktion liefert den neuen Stand, der [PlayerController] überträgt ihn an ExoPlayer.
@@ -86,6 +89,26 @@ data class PlayQueue(
             queue
         }
         return copy(tracks = queue, original = base, autoFrom = auto)
+    }
+
+    /**
+     * In die Playlist, aus der gerade gespielt wird, kam [new] dazu: auch hier einreihen, hinter seinen
+     * Vorgänger bzw. ans Ende vor die Autoplay-Vorschläge. Bei Zufall an eine Stelle, die noch kommt
+     * ([pick] wählt aus 0 bis unter n). Ist er schon drin, bleibt alles, wie es ist.
+     */
+    fun follow(new: PlaylistAdd, pick: (Int) -> Int): PlayQueue {
+        val now = current ?: return this
+        val own = (autoFrom ?: tracks.size).coerceAtMost(tracks.size)
+        val known = tracks.take(own) + if (shuffle) original else emptyList()
+        if (now.sameAs(new.track) || known.any { it.sameAs(new.track) }) return this
+        val after = maxOf(own, index + 1)
+        // Kommt er sowieso noch als Vorschlag: nicht doppelt
+        val list = tracks.filterIndexedTo(ArrayList()) { i, t -> i < after || !t.sameAs(new.track) }
+        fun behind(songs: List<Track>) = new.prev?.takeIf { !new.last }?.let { p -> songs.indexOfFirst { it.sameAs(p) } }?.takeIf { it >= 0 }?.plus(1)
+        val at = if (shuffle) index + 1 + pick(after - index) else behind(list.subList(0, own)) ?: after
+        list.add(at, new.track)
+        val base = if (shuffle) original.toMutableList().apply { add(behind(this) ?: size, new.track) } else list
+        return copy(tracks = list, index = if (at <= index) index + 1 else index, original = base, autoFrom = autoFrom?.let { if (at <= it) it + 1 else it })
     }
 
     /** Autoplay: passende Songs hinten anhängen, die noch nicht in der Warteschlange stehen */

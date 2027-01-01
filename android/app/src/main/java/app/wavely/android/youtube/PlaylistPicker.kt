@@ -41,6 +41,7 @@ import app.wavely.android.feature.playlists.duplicateIn
 import app.wavely.android.feature.playlists.icon
 import app.wavely.android.feature.playlists.playlists
 import app.wavely.android.feature.playlists.songs
+import app.wavely.android.player.PlaylistAdd
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -102,6 +103,7 @@ private fun addTo(graph: AppGraph, playlist: YtCollection, tracks: List<Track>) 
             // Songs anderer Dienste kommen als passender YouTube-Song in die Playlist
             graph.youtube.addToPlaylist(playlist.id, tracks.map { graph.matches.videoId(it) })
             graph.messages.show("Zu „${playlist.title}“ hinzugefügt")
+            graph.player.follow("playlist/${playlist.id}", tracks.map { PlaylistAdd(it, null, last = true) })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

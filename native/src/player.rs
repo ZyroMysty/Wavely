@@ -86,6 +86,16 @@ pub enum Repeat {
     One,
 }
 
+/// Neuer Song in einer Playlist
+#[derive(Clone, Debug)]
+pub struct PlaylistAdd {
+    pub track: Track,
+    /// Song davor
+    pub prev: Option<Track>,
+    /// Ganz hinten angehängt
+    pub last: bool,
+}
+
 #[derive(Default)]
 pub struct State {
     pub queue: Vec<Track>,
@@ -125,6 +135,36 @@ impl State {
             None => None,
         };
         (at(1), at(2))
+    }
+
+    /// In die Playlist, aus der gerade gespielt wird, kam ein Song dazu: auch hier einreihen, hinter
+    /// `prev` bzw. (`last`) ans Ende vor die Autoplay-Vorschläge. Bei Zufall an eine Stelle, die noch
+    /// kommt (`pick(n)` wählt aus 0..n). `false`, wenn er schon drin ist.
+    pub fn follow(&mut self, new: &PlaylistAdd, pick: impl FnOnce(usize) -> usize) -> bool {
+        let Some(i) = self.index.filter(|i| *i < self.queue.len()) else { return false };
+        let same = |a: &Track, b: &Track| a.source == b.source && a.id == b.id;
+        let own = self.auto_from.unwrap_or(self.queue.len()).min(self.queue.len());
+        if same(&self.queue[i], &new.track) || self.original.iter().chain(&self.queue[..own]).any(|t| same(t, &new.track)) {
+            return false;
+        }
+        // Kommt er sowieso noch als Vorschlag: nicht doppelt
+        let after = own.max(i + 1);
+        if let Some(at) = self.queue[after..].iter().position(|t| same(t, &new.track)) {
+            self.queue.remove(after + at);
+        }
+        let prev = new.prev.as_ref().filter(|_| !new.last);
+        let behind = |list: &[Track]| prev.and_then(|p| list.iter().position(|t| same(t, p))).map(|p| p + 1);
+        let at = if self.shuffle { i + 1 + pick(after - i) } else { behind(&self.queue[..own]).unwrap_or(after) };
+        let base = behind(&self.original).unwrap_or(self.original.len());
+        self.queue.insert(at, new.track.clone());
+        self.original.insert(base, new.track.clone());
+        if at <= i {
+            self.index = Some(i + 1);
+        }
+        if let Some(a) = self.auto_from.as_mut().filter(|a| at <= **a) {
+            *a += 1;
+        }
+        true
     }
 
     /// Song ging nicht: Soll der nächste in der Warteschlange kommen? Nach drei Fehlern
@@ -333,6 +373,38 @@ mod tests {
         assert_eq!(ids(&s), (Some("a".into()), Some("b".into())));
         s.index = None;
         assert_eq!(ids(&s), (None, None));
+    }
+
+    #[test]
+    fn follows_the_playlist() {
+        let t = |id: char| Track { id: id.into(), ..Default::default() };
+        let list = |ids: &str| ids.chars().map(t).collect::<Vec<_>>();
+        let text = |l: &[Track]| l.iter().map(|t| t.id.as_str()).collect::<String>();
+        let add = |id: char, prev: char, last: bool| PlaylistAdd { track: t(id), prev: Some(t(prev)), last };
+        let state = |queue: &str, index: usize, auto: Option<usize>| State { queue: list(queue), original: list(&queue[..auto.unwrap_or(queue.len())]), index: Some(index), auto_from: auto, ..Default::default() };
+        // Hinten angehängt: vor die Vorschläge
+        let mut s = state("abcXY", 0, Some(3));
+        assert!(s.follow(&add('n', 'c', true), |_| 0));
+        assert_eq!((text(&s.queue), text(&s.original), s.index, s.auto_from), ("abcnXY".into(), "abcn".into(), Some(0), Some(4)));
+        assert!(!s.follow(&add('n', 'c', true), |_| 0), "nicht doppelt");
+        // Laufen schon Vorschläge: gleich als Nächstes, und nicht noch einmal als Vorschlag
+        let mut s = state("abXYZ", 2, Some(2));
+        assert!(s.follow(&add('Z', 'b', true), |_| 0));
+        assert_eq!((text(&s.queue), s.current().unwrap().id.clone()), ("abXZY".into(), "X".into()));
+        // Den laufenden Vorschlag selbst in die Playlist getan
+        assert!(!s.follow(&add('X', 'b', true), |_| 0));
+        // Mitten hinein, vor den laufenden Song
+        let mut s = state("abc", 2, None);
+        assert!(s.follow(&add('n', 'a', false), |_| 0));
+        assert_eq!((text(&s.queue), s.current().unwrap().id.clone()), ("anbc".into(), "c".into()));
+        // Zufall: irgendwo nach dem laufenden Song, ohne Zufall wieder an der richtigen Stelle
+        for (k, want) in ["canb", "cabn"].iter().enumerate() {
+            let mut s = state("cab", 1, None);
+            (s.original, s.shuffle) = (list("abc"), true);
+            assert!(s.follow(&add('n', 'a', false), |n| { assert_eq!(n, 2); k }));
+            assert_eq!((text(&s.queue), text(&s.original)), (want.to_string(), "anbc".into()));
+        }
+        assert!(!State::default().follow(&add('n', 'a', true), |_| 0));
     }
 
     #[test]

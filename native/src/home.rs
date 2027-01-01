@@ -860,14 +860,27 @@ impl App {
         self.remember_context(format!("{page:?}"), title, nice_label(&label), art);
     }
 
+    /// Ausschnitt der Warteschlange für „Weiterhören“: Songs, laufender darin, Stelle
+    fn recent_queue(&self) -> Option<(Vec<Track>, usize, f64)> {
+        let s = self.state.lock().unwrap();
+        let i = s.index?;
+        let start = i.saturating_sub(20);
+        Some((s.queue.iter().skip(start).take(150).cloned().collect(), i - start, s.position))
+    }
+
+    /// In die laufende Playlist kamen Songs dazu: auch bei „Weiterhören“
+    pub fn recent_follow(&self) {
+        let (Some(key), Some((queue, index, _))) = (self.home.context.lock().unwrap().clone(), self.recent_queue()) else { return };
+        if let Some(c) = self.home.recent.lock().unwrap().iter_mut().find(|c| c.key == key) {
+            c.queue = queue;
+            c.index = index;
+        }
+        self.save_recent(index);
+    }
+
     /// Laufende Warteschlange als zuletzt gehört merken (Startseite „Weiterhören“)
     pub fn remember_context(self: &Arc<Self>, key: String, title: String, subtitle: String, art: Option<String>) {
-        let (queue, index, position) = {
-            let s = self.state.lock().unwrap();
-            let Some(i) = s.index else { return };
-            let start = i.saturating_sub(20);
-            (s.queue.iter().skip(start).take(150).cloned().collect::<Vec<_>>(), i - start, s.position)
-        };
+        let Some((queue, index, position)) = self.recent_queue() else { return };
         if queue.is_empty() {
             return;
         }

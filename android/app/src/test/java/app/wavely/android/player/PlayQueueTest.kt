@@ -54,6 +54,33 @@ class PlayQueueTest {
     }
 
     @Test
+    fun followsThePlaylist() {
+        fun add(id: String, prev: String, last: Boolean) = PlaylistAdd(list(id).single(), list(prev).single(), last)
+        val first = { _: Int -> 0 }
+        // Hinten angehängt: vor die Vorschläge, nicht doppelt
+        val q = queue("abc").extend(list("xy")).follow(add("n", "c", true), first)
+        assertEquals("abcnxy", q.text())
+        assertEquals(4, q.autoFrom)
+        assertEquals(q, q.follow(add("n", "c", true), first))
+        // Laufen schon Vorschläge: gleich als Nächstes, und nicht noch einmal als Vorschlag
+        val auto = queue("ab").extend(list("xyz")).copy(index = 2)
+        assertEquals("abxzy", auto.follow(add("z", "b", true), first).text())
+        assertEquals(auto, auto.follow(add("x", "b", true), first))
+        // Mitten hinein, vor den laufenden Song
+        val middle = queue("abc", 2).follow(add("n", "a", false), first)
+        assertEquals("anbc", middle.text())
+        assertEquals("c", middle.current?.id)
+        // Zufall: irgendwo nach dem laufenden Song, ohne Zufall wieder an der richtigen Stelle
+        val mixed = queue("cab", 1).copy(shuffle = true, original = list("abc"))
+        for ((k, want) in listOf("canb", "cabn").withIndex()) {
+            val next = mixed.follow(add("n", "a", false)) { n -> assertEquals(2, n); k }
+            assertEquals(want, next.text())
+            assertEquals("anbc", next.toggleShuffle(reversed).text())
+        }
+        assertEquals(PlayQueue(), PlayQueue().follow(add("n", "a", true), first))
+    }
+
+    @Test
     fun moveAndRemoveKeepTheCurrentSong() {
         val q = queue("abcd", 1)
         for (from in 0..3) for (to in 0..3) assertEquals("b", q.move(from, to).current?.id)

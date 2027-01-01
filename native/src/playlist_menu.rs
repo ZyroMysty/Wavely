@@ -10,8 +10,9 @@ use std::{
 
 use crate::{
     nav::PageKind,
-    player::Track,
+    player::{PlaylistAdd, Track},
     services::{spotify, ytm},
+    spotify_view::SpPage,
     youtube::YtPage,
     App,
 };
@@ -165,9 +166,26 @@ impl App {
                 app.with_yt_login(|| ytm::ytm_add_to_playlist(&app.ytm, pid.clone(), vec![video.clone()])).await
             };
             match result.await {
-                Ok(()) => app.toast(&format!("Zu „{title}“ hinzugefügt"), false),
+                Ok(()) => {
+                    app.toast(&format!("Zu „{title}“ hinzugefügt"), false);
+                    app.remote_added(pid, track);
+                }
                 Err(e) => app.toast_problem("playlist", &format!("Der Song konnte nicht zu „{title}“ hinzugefügt werden"), &e),
             }
+        });
+    }
+
+    /// Zu einer Playlist bei YouTube oder Spotify hinzugefügt: Läuft sie gerade, kommt der Song auch
+    /// in die Warteschlange
+    pub fn remote_added(self: &Arc<Self>, pid: String, track: Track) {
+        let app = self.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            app.queue_follow(|page| match page {
+                PageKind::Yt(YtPage::Collection { kind, id, .. }) | PageKind::Sp(SpPage::Collection { kind, id, .. }) if kind == "playlist" && *id == pid => {
+                    vec![PlaylistAdd { track, prev: None, last: true }]
+                }
+                _ => Vec::new(),
+            });
         });
     }
 
@@ -248,7 +266,10 @@ impl App {
                 Ok(Some(true))
             };
             match result.await {
-                Ok(Some(true)) => app.toast(&format!("Zu „{title}“ hinzugefügt"), false),
+                Ok(Some(true)) => {
+                    app.toast(&format!("Zu „{title}“ hinzugefügt"), false);
+                    app.remote_added(pid, track);
+                }
                 Ok(Some(false)) => app.toast(&format!("Der Song ist schon in „{title}“"), false),
                 Ok(None) => app.toast(&format!("„{}“ gibt es bei Spotify nicht", track.title), true),
                 Err(e) => app.spotify_playlist_problem(&format!("Der Song konnte nicht zu „{title}“ hinzugefügt werden"), &e),
